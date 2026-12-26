@@ -90,9 +90,9 @@ impl Thing {
     fn new(kind: Kind, x: f32, y: f32, z: f32) -> Self {
         let (radius, health) = match kind {
             Kind::Target => (0.17, 1),
-            Kind::Drone => (0.2, 10),
-            Kind::RedDrone => (0.22, 2),
-            Kind::BlueDrone => (0.22, 4),
+            Kind::Drone => (0.32, 10),
+            Kind::RedDrone => (0.34, 2),
+            Kind::BlueDrone => (0.34, 4),
             Kind::Orb => (0.09, 1),
             Kind::Kit => (0.16, 1),
             Kind::Beacon => (0.2, 1),
