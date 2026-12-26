@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ruztpi Arena
+Comment=Latihan mouse dan keyboard bergaya FPS
+Comment[en]=FPS-style mouse and keyboard practice
+Exec=rarena
+Icon=ruztpi-arena
+Terminal=false
+Categories=Game;
