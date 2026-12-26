@@ -1,5 +1,5 @@
-//! The characters and the held weapons, painted once at the start from a few
-//! shaded shapes. All original art.
+//! The creatures, painted once at the start from a few
+//! shaded shapes. All original art. The weapons are in `assets/viewmodel.py`.
 
 /// Marks a see-through pixel.
 pub const CLEAR: u32 = 0xff00_0000;
@@ -201,77 +201,6 @@ pub fn flyer(body: u32, frame: usize) -> Picture {
     for x in [26.0, 34.0] {
         p.polygon(&[(x, 39.0), (x + 4.0, 39.0), (x + 2.0, 43.0)], 0xf6f0dc);
     }
-    p.outline();
-    p
-}
-
-/// The held weapon, seen from behind: 0 the pistol, 1 the rapid blaster.
-pub fn weapon(kind: usize) -> Picture {
-    const SKIN: u32 = 0xd99a6c;
-    const SLEEVE: u32 = 0x46553a;
-    const GLOVE: u32 = 0x3b302c;
-    const STEEL: u32 = 0x8b93a6;
-    const DARK: u32 = 0x3a404e;
-    let mut p = Picture::new(120, 84);
-    // Right arm from the lower right corner.
-    p.limb((112.0, 96.0), (80.0, 66.0), 17.0, 11.0, SLEEVE);
-    p.limb((80.0, 66.0), (66.0, 58.0), 10.0, 9.0, SKIN);
-    if kind == 0 {
-        p.polygon(
-            &[(34.0, 24.0), (44.0, 20.0), (78.0, 52.0), (60.0, 64.0)],
-            STEEL,
-        );
-        p.polygon(
-            &[(44.0, 20.0), (50.0, 22.0), (82.0, 50.0), (78.0, 52.0)],
-            DARK,
-        );
-        p.polygon(
-            &[(37.0, 26.0), (41.0, 24.0), (66.0, 52.0), (60.0, 55.0)],
-            0xc2453c,
-        );
-        p.ball(39.0, 23.0, 4.0, 3.0, DARK);
-        p.polygon(
-            &[(40.0, 17.0), (43.0, 16.0), (45.0, 21.0), (41.0, 22.0)],
-            DARK,
-        );
-    } else {
-        // A second arm holds the front of the long blaster.
-        p.limb((0.0, 92.0), (36.0, 54.0), 12.0, 8.0, SLEEVE);
-        p.polygon(
-            &[(30.0, 16.0), (48.0, 12.0), (86.0, 54.0), (56.0, 70.0)],
-            DARK,
-        );
-        p.polygon(
-            &[(38.0, 26.0), (48.0, 22.0), (76.0, 52.0), (62.0, 60.0)],
-            0x3a78d0,
-        );
-        p.limb((29.0, 8.0), (46.0, 27.0), 4.0, 5.0, STEEL);
-        p.limb((40.0, 5.0), (56.0, 23.0), 4.0, 5.0, STEEL);
-        p.ball(29.0, 8.0, 3.0, 3.0, 0x16181e);
-        p.ball(40.0, 5.0, 3.0, 3.0, 0x16181e);
-        for i in 0..4 {
-            let o = i as f32 * 6.0;
-            p.limb(
-                (52.0 + o, 30.0 + o),
-                (60.0 + o, 26.0 + o),
-                1.5,
-                1.5,
-                0x8fe8ff,
-            );
-        }
-        p.ball(38.0, 51.0, 9.0, 8.0, GLOVE);
-        for i in 0..3 {
-            let o = i as f32 * 5.0;
-            p.limb((38.0 + o, 45.0 + o), (48.0 + o, 43.0 + o), 2.8, 2.4, GLOVE);
-        }
-    }
-    // Gloved fist with fingers around the grip.
-    p.ball(67.0, 60.0, 13.0, 12.0, GLOVE);
-    for i in 0..4 {
-        let o = i as f32 * 4.5;
-        p.limb((52.0 + o, 56.0 + o), (60.0 + o, 50.0 + o), 3.2, 3.0, GLOVE);
-    }
-    p.limb((70.0, 50.0), (60.0, 40.0), 4.0, 3.0, GLOVE);
     p.outline();
     p
 }

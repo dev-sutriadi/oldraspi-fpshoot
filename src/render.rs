@@ -217,7 +217,7 @@ pub struct Art {
     /// Per wall kind and shade, TEX columns of TEX pixels.
     walls: Vec<Vec<u32>>,
     sprites: Vec<Vec<Picture>>,
-    weapons: [Picture; 2],
+    weapons: [Held; 2],
     background: Vec<u32>,
 }
 
@@ -245,7 +245,10 @@ impl Art {
             }
         }
         let sprites = KINDS.iter().map(|&k| frames(k)).collect();
-        let weapons = [sprites::weapon(0), sprites::weapon(1)];
+        let weapons = [
+            Held::read(include_bytes!("../assets/pistol.bin")),
+            Held::read(include_bytes!("../assets/rapid.bin")),
+        ];
         // Ceiling above the horizon, floor below; tall enough for any pitch.
         let background = (0..VIEW_H * 2)
             .map(|y| {
@@ -337,28 +340,47 @@ pub fn world(c: &mut Canvas, art: &Art, g: &Game, step: usize) {
     }
 }
 
-fn weapon_view(c: &mut Canvas, art: &Art, g: &Game, lang: Lang) {
-    let kick = if g.flash > 0.0 { 5 } else { 0 };
-    let drop = if g.reloading > 0.0 { 24 } else { 0 };
-    let (x, y) = (W as i32 / 2 + 34, VIEW_H - 40 + kick + drop);
-    if g.flash > 0.0 {
-        // At the mouth of the barrel.
-        let (fx, fy) = if g.weapon == 0 {
-            (x - 43, y - 27)
-        } else {
-            (x - 48, y - 39)
-        };
-        c.disc(fx, fy, 10, YELLOW);
-        c.disc(fx, fy, 5, WHITE);
+/// A picture of the hands and a weapon, placed on the screen, as written by
+/// `assets/viewmodel.py`.
+struct Held {
+    w: i32,
+    left: i32,
+    top: i32,
+    muzzle: (i32, i32),
+    px: Vec<u32>,
+}
+
+impl Held {
+    fn read(data: &[u8]) -> Self {
+        let n = |i: usize| i32::from(u16::from_le_bytes([data[i * 2], data[i * 2 + 1]]));
+        let px = data[12..].as_chunks::<4>().0;
+        let px = px.iter().map(|b| u32::from_le_bytes(*b)).collect();
+        Self {
+            w: n(0),
+            left: n(2),
+            top: n(3),
+            muzzle: (n(4), n(5)),
+            px,
+        }
     }
-    let picture = &art.weapons[g.weapon];
-    let (left, top) = (x - 82, y - 44);
-    for j in 0..picture.h {
-        for i in 0..picture.w {
-            let color = picture.px[j * picture.w + i];
-            if color != CLEAR && top + (j as i32) < VIEW_H {
-                c.dot(left + i as i32, top + j as i32, color);
-            }
+}
+
+fn weapon_view(c: &mut Canvas, art: &Art, g: &Game, lang: Lang) {
+    let held = &art.weapons[g.weapon];
+    let kick = if g.flash > 0.0 { 4 } else { 0 };
+    let drop = if g.reloading > 0.0 { 30 } else { 0 };
+    // Sits a little low, so the aim stays clear.
+    let down = 8 + kick + drop;
+    if g.flash > 0.0 {
+        let (x, y) = held.muzzle;
+        c.disc(x, y + down, 9, YELLOW);
+        c.disc(x, y + down, 4, WHITE);
+    }
+    for (i, &color) in held.px.iter().enumerate() {
+        let (x, y) = (i as i32 % held.w, i as i32 / held.w);
+        let y = held.top + y + down;
+        if color != CLEAR && y < VIEW_H {
+            c.dot(held.left + x, y, color);
         }
     }
     if g.reloading > 0.0 {
