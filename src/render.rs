@@ -2,17 +2,14 @@
 
 use crate::font;
 use crate::game::{Game, Kind, Mission, Thing, FOCAL, PLANE, VIEW_H, VIEW_W};
+use crate::sprites::{self, shade, Picture, CLEAR};
 use crate::text::{Lang, BRIEFINGS};
 
 pub const W: usize = 320;
 pub const H: usize = 240;
 
 const TEX: usize = 64;
-const ART: usize = 32;
 const SHADES: usize = 6;
-/// Marks a see-through pixel of a sprite.
-const CLEAR: u32 = 0xff00_0000;
-
 const WHITE: u32 = 0xf4f4f4;
 const INK: u32 = 0x10131c;
 const GREY: u32 = 0x9aa0ae;
@@ -82,11 +79,6 @@ impl Canvas {
     }
 }
 
-fn shade(c: u32, factor: f32) -> u32 {
-    let ch = |s: u32| (((c >> s & 255) as f32 * factor) as u32).min(255) << s;
-    ch(16) | ch(8) | ch(0)
-}
-
 fn noise(x: usize, y: usize) -> u32 {
     let mut n = (x as u32).wrapping_mul(374761393) ^ (y as u32).wrapping_mul(668265263);
     n = (n ^ (n >> 13)).wrapping_mul(1274126177);
@@ -137,26 +129,11 @@ fn wall_pixel(kind: u8, x: usize, y: usize) -> u32 {
     shade(base, grain)
 }
 
-fn sprite_pixel(kind: Kind, x: usize, y: usize) -> u32 {
+/// Flat pictures for the things that are not creatures.
+fn item_pixel(kind: Kind, x: usize, y: usize) -> u32 {
     // -1 to 1 from the centre.
-    let (u, v) = ((x as f32 - 15.5) / 16.0, (y as f32 - 15.5) / 16.0);
+    let (u, v) = ((x as f32 + 0.5) / 32.0 - 1.0, (y as f32 + 0.5) / 32.0 - 1.0);
     let r = (u * u + v * v).sqrt();
-    let drone = |body: u32| {
-        let eye = (u * u + (v + 0.05) * (v + 0.05)).sqrt();
-        if eye < 0.16 {
-            0x1a1a1a
-        } else if eye < 0.3 {
-            WHITE
-        } else if r < 0.68 {
-            shade(body, 1.15 - (u + v + 1.0).max(0.0) * 0.25)
-        } else if v.abs() < 0.08 && u.abs() < 0.98 {
-            0x2b303c
-        } else if (-0.3..-0.16).contains(&v) && u.abs() > 0.66 {
-            0xc7cedb
-        } else {
-            CLEAR
-        }
-    };
     match kind {
         Kind::Target => match r {
             r if r < 0.35 => RED,
@@ -165,13 +142,10 @@ fn sprite_pixel(kind: Kind, x: usize, y: usize) -> u32 {
             r if r < 1.0 => WHITE,
             _ => CLEAR,
         },
-        Kind::Drone => drone(0xb06ad0),
-        Kind::RedDrone => drone(RED),
-        Kind::BlueDrone => drone(BLUE),
         Kind::Orb => match r {
             r if r < 0.4 => 0xfff2b0,
             r if r < 0.7 => 0xffa023,
-            r if r < 0.95 && (x + y).is_multiple_of(2) => 0xd8431c,
+            r if r < 0.95 && (x / 3 + y / 3).is_multiple_of(2) => 0xd8431c,
             _ => CLEAR,
         },
         Kind::Kit => {
@@ -191,22 +165,47 @@ fn sprite_pixel(kind: Kind, x: usize, y: usize) -> u32 {
         },
         Kind::Burst => {
             let ray = u.abs() < 0.08 || v.abs() < 0.08 || (u.abs() - v.abs()).abs() < 0.1;
-            if r < 0.3 {
+            let lumps = noise(x / 5, y / 5) as f32 / 500.0;
+            if r < 0.25 {
                 WHITE
+            } else if r < 0.4 + lumps {
+                YELLOW
+            } else if r < 0.55 + lumps {
+                0xe0561c
             } else if r < 1.0 && ray {
                 YELLOW
             } else {
                 CLEAR
             }
         }
+        _ => CLEAR,
     }
 }
 
-const KINDS: [Kind; 8] = [
+/// The animation frames of a thing.
+fn frames(kind: Kind) -> Vec<Picture> {
+    let flyer = |color| vec![sprites::flyer(color, 0), sprites::flyer(color, 1)];
+    match kind {
+        Kind::Grunt => (0..3).map(sprites::grunt).collect(),
+        Kind::Drone => flyer(0xa45cc8),
+        Kind::RedDrone => flyer(RED),
+        Kind::BlueDrone => flyer(BLUE),
+        _ => vec![Picture {
+            w: 64,
+            h: 64,
+            px: (0..64 * 64)
+                .map(|i| item_pixel(kind, i % 64, i / 64))
+                .collect(),
+        }],
+    }
+}
+
+const KINDS: [Kind; 9] = [
     Kind::Target,
     Kind::Drone,
     Kind::RedDrone,
     Kind::BlueDrone,
+    Kind::Grunt,
     Kind::Orb,
     Kind::Kit,
     Kind::Beacon,
@@ -217,7 +216,8 @@ const KINDS: [Kind; 8] = [
 pub struct Art {
     /// Per wall kind and shade, TEX columns of TEX pixels.
     walls: Vec<Vec<u32>>,
-    sprites: Vec<Vec<u32>>,
+    sprites: Vec<Vec<Picture>>,
+    weapons: [Picture; 2],
     background: Vec<u32>,
 }
 
@@ -244,14 +244,8 @@ impl Art {
                 );
             }
         }
-        let sprites = KINDS
-            .iter()
-            .map(|&k| {
-                (0..ART * ART)
-                    .map(|i| sprite_pixel(k, i % ART, i / ART))
-                    .collect()
-            })
-            .collect();
+        let sprites = KINDS.iter().map(|&k| frames(k)).collect();
+        let weapons = [sprites::weapon(0), sprites::weapon(1)];
         // Ceiling above the horizon, floor below; tall enough for any pitch.
         let background = (0..VIEW_H * 2)
             .map(|y| {
@@ -263,6 +257,7 @@ impl Art {
         Self {
             walls,
             sprites,
+            weapons,
             background,
         }
     }
@@ -317,17 +312,23 @@ pub fn world(c: &mut Canvas, art: &Art, g: &Game, step: usize) {
         if r < 0.5 {
             continue;
         }
-        let pixels = &art.sprites[KINDS.iter().position(|&k| k == t.kind).unwrap_or(0)];
+        let frames = &art.sprites[KINDS.iter().position(|&k| k == t.kind).unwrap_or(0)];
+        let frame = if t.kind == Kind::Grunt && t.timer < 0.45 {
+            2
+        } else {
+            (g.time * 5.0 + t.x) as usize % frames.len().min(2)
+        };
+        let picture = &frames[frame];
         let (left, top) = (sx - r, sy - r);
-        let scale = ART as f32 / (r * 2.0);
+        let scale = picture.w as f32 / (r * 2.0);
         for x in (left.max(0.0) as i32)..((sx + r).ceil().min(W as f32) as i32) {
             if d >= depth[x as usize] {
                 continue;
             }
-            let u = (((x as f32 + 0.5 - left) * scale).max(0.0) as usize).min(ART - 1);
+            let u = (((x as f32 + 0.5 - left) * scale).max(0.0) as usize).min(picture.w - 1);
             for y in (top.max(0.0) as i32)..((sy + r).ceil().min(VIEW_H as f32) as i32) {
-                let v = (((y as f32 + 0.5 - top) * scale).max(0.0) as usize).min(ART - 1);
-                let color = pixels[v * ART + u];
+                let v = (((y as f32 + 0.5 - top) * scale).max(0.0) as usize).min(picture.w - 1);
+                let color = picture.px[v * picture.w + u];
                 if color != CLEAR {
                     c.px[y as usize * W + x as usize] = if t.hurt > 0.0 { WHITE } else { color };
                 }
@@ -336,76 +337,28 @@ pub fn world(c: &mut Canvas, art: &Art, g: &Game, step: usize) {
     }
 }
 
-/// The held weapons, each letter a 3x3 block.
-const PISTOL: [&str; 20] = [
-    "......kk................",
-    ".....kllk...............",
-    ".....klggk..............",
-    "......klggk.............",
-    "......klgggk............",
-    ".......klgrrk...........",
-    ".......klggrrk..........",
-    "........klggrrk.........",
-    "........klgggrrk........",
-    ".........kggggrrk.......",
-    ".........kkggggrrk......",
-    "........ksskggggrrk.....",
-    ".......kssssskggggk.....",
-    ".......ksddsssskggk.....",
-    "........kssddsssskk.....",
-    ".........kssssdsssk.....",
-    "..........kssssssssk....",
-    "...........kssssssssk...",
-    "...........kdsssssssk...",
-    "............kdssssssk...",
-];
-const RAPID: [&str; 20] = [
-    "....kk.kk...............",
-    "...kllkllk..............",
-    "...klgklgk..............",
-    "....klgklgk.............",
-    "....klgklggk............",
-    ".....klgklgbk...........",
-    ".....klggggbbk..........",
-    "......klgggbbbk.........",
-    "......klggggbbbk........",
-    ".....ksklggggbbbk.......",
-    "....kssskgggggbbbk......",
-    "....ksdsskggggkbbbk.....",
-    ".....ksssskggkkbbbbk....",
-    "......kkksskkssskbbbk...",
-    ".........kkksssssk......",
-    "...........kssdsssk.....",
-    "............kssssssk....",
-    ".............kssssssk...",
-    ".............kdsssssk...",
-    "..............kdssssk...",
-];
-
-fn weapon_view(c: &mut Canvas, g: &Game, lang: Lang) {
+fn weapon_view(c: &mut Canvas, art: &Art, g: &Game, lang: Lang) {
     let kick = if g.flash > 0.0 { 5 } else { 0 };
     let drop = if g.reloading > 0.0 { 24 } else { 0 };
     let (x, y) = (W as i32 / 2 + 34, VIEW_H - 40 + kick + drop);
     if g.flash > 0.0 {
-        c.disc(x - 15, y - 18, 10, YELLOW);
-        c.disc(x - 15, y - 18, 5, WHITE);
+        // At the mouth of the barrel.
+        let (fx, fy) = if g.weapon == 0 {
+            (x - 43, y - 27)
+        } else {
+            (x - 48, y - 39)
+        };
+        c.disc(fx, fy, 10, YELLOW);
+        c.disc(fx, fy, 5, WHITE);
     }
-    let art = if g.weapon == 0 { &PISTOL } else { &RAPID };
-    for (j, row) in art.iter().enumerate() {
-        for (i, key) in row.bytes().enumerate() {
-            let color = match key {
-                b'k' => 0x15171f,
-                b'g' => 0x555e72,
-                b'l' => 0x97a1b5,
-                b'r' => 0xb83a32,
-                b'b' => 0x3470c8,
-                b's' => 0xe0a878,
-                b'd' => 0xb07c54,
-                _ => continue,
-            };
-            let py = y - 14 + j as i32 * 3;
-            let h = 3.min(VIEW_H - py);
-            c.rect(x - 36 + i as i32 * 3, py, 3, h, color);
+    let picture = &art.weapons[g.weapon];
+    let (left, top) = (x - 82, y - 44);
+    for j in 0..picture.h {
+        for i in 0..picture.w {
+            let color = picture.px[j * picture.w + i];
+            if color != CLEAR && top + (j as i32) < VIEW_H {
+                c.dot(left + i as i32, top + j as i32, color);
+            }
         }
     }
     if g.reloading > 0.0 {
@@ -439,10 +392,10 @@ fn clock(seconds: f32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-pub fn hud(c: &mut Canvas, g: &Game, lang: Lang) {
+pub fn hud(c: &mut Canvas, art: &Art, g: &Game, lang: Lang) {
     let (cx, cy) = (VIEW_W / 2, VIEW_H / 2);
     if g.mission != Mission::Move {
-        weapon_view(c, g, lang);
+        weapon_view(c, art, g, lang);
         let color = if g.aimed().is_some() { YELLOW } else { WHITE };
         for (x, y, w, h) in [
             (-7, 0, 5, 1),
@@ -482,7 +435,7 @@ pub fn hud(c: &mut Canvas, g: &Game, lang: Lang) {
     let goal = match g.mission {
         Mission::Aim => lang.pick("SASARAN", "TARGETS"),
         Mission::Move => lang.pick("SUAR", "BEACONS"),
-        Mission::Track | Mission::Keys => lang.pick("DRON", "DRONES"),
+        Mission::Track | Mission::Keys => lang.pick("MONSTER", "MONSTERS"),
         Mission::Arena => lang.pick("GELOMBANG", "WAVE"),
     };
     c.text(6, top, 1, GREY, goal);
@@ -746,9 +699,10 @@ pub fn results(c: &mut Canvas, lang: Lang, g: &Game, r: &Report, selected: usize
             lang.pick("SALAH SENJATA", "WRONG WEAPON"),
             s.wrong.to_string(),
         )),
-        Mission::Arena => {
-            lines.push((lang.pick("DRON HANCUR", "DRONES DOWN"), s.kills.to_string()))
-        }
+        Mission::Arena => lines.push((
+            lang.pick("MONSTER KALAH", "MONSTERS DOWN"),
+            s.kills.to_string(),
+        )),
         _ => {}
     }
     for (i, (name, value)) in lines.iter().enumerate() {
@@ -820,7 +774,7 @@ mod tests {
                 let g = Game::new(m, 9);
                 world(&mut c, &art, &g, 1);
                 world(&mut c, &art, &g, 2);
-                hud(&mut c, &g, lang);
+                hud(&mut c, &art, &g, lang);
                 let report = Report {
                     outcome: g.outcome(),
                     record: true,

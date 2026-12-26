@@ -64,6 +64,8 @@ pub enum Kind {
     Drone,
     RedDrone,
     BlueDrone,
+    /// The walking soldier of the arena.
+    Grunt,
     Orb,
     Kit,
     Beacon,
@@ -93,6 +95,7 @@ impl Thing {
             Kind::Drone => (0.32, 10),
             Kind::RedDrone => (0.34, 2),
             Kind::BlueDrone => (0.34, 4),
+            Kind::Grunt => (0.42, 3),
             Kind::Orb => (0.09, 1),
             Kind::Kit => (0.16, 1),
             Kind::Beacon => (0.2, 1),
@@ -116,7 +119,7 @@ impl Thing {
     pub fn shootable(&self) -> bool {
         matches!(
             self.kind,
-            Kind::Target | Kind::Drone | Kind::RedDrone | Kind::BlueDrone
+            Kind::Target | Kind::Drone | Kind::RedDrone | Kind::BlueDrone | Kind::Grunt
         )
     }
 }
@@ -361,8 +364,18 @@ impl Game {
             .filter(|(_, t)| t.shootable())
             .filter_map(|(i, t)| {
                 let (sx, sy, r, depth) = self.project(t)?;
-                let d = ((sx - cx).powi(2) + (sy - cy).powi(2)).sqrt();
-                (d <= r.max(2.0) && depth < wall).then_some((i, d <= r * 0.35, depth))
+                // Sideways and upwards distance in radii.
+                let (u, v) = ((cx - sx) / r.max(2.0), (cy - sy) / r.max(2.0));
+                let (inside, bull) = if t.kind == Kind::Grunt {
+                    let head = (u / 0.36).powi(2) + ((v + 0.55) / 0.34).powi(2) <= 1.0;
+                    (
+                        head || (u / 0.7).powi(2) + ((v - 0.2) / 0.8).powi(2) <= 1.0,
+                        head,
+                    )
+                } else {
+                    (u * u + v * v <= 1.0, u * u + v * v <= 0.1225)
+                };
+                (inside && depth < wall).then_some((i, bull, depth))
             })
             .min_by(|a, b| a.2.total_cmp(&b.2))
             .map(|(i, bull, _)| (i, bull))
@@ -414,8 +427,7 @@ impl Game {
             let y = self.between(1.5, self.map.len() as f32 - 1.5);
             let far = (x - self.x).powi(2) + (y - self.y).powi(2) > 20.0;
             if far && !self.blocked(x, y, 0.3) {
-                let mut t = Thing::new(Kind::Drone, x, y, 0.5);
-                t.health = 3;
+                let mut t = Thing::new(Kind::Grunt, x, y, 0.42);
                 t.timer = self.between(1.0, 3.0);
                 self.things.push(t);
                 placed += 1;
@@ -558,7 +570,7 @@ impl Game {
         self.stats.bullseyes += u32::from(bull);
         self.marker = 0.12;
         let t = &mut self.things[i];
-        t.health -= 1;
+        t.health -= if bull && kind == Kind::Grunt { 2 } else { 1 };
         t.hurt = 0.08;
         if t.health > 0 {
             return;
@@ -592,9 +604,7 @@ impl Game {
             let far = (dx * dx + dy * dy).sqrt().max(0.01);
             let mut keep = true;
             match t.kind {
-                Kind::Drone | Kind::RedDrone | Kind::BlueDrone
-                    if self.mission == Mission::Arena =>
-                {
+                Kind::Grunt => {
                     // Come closer, circle, and shoot now and then.
                     let (ux, uy) = (dx / far, dy / far);
                     // Nothing in the way, seen from the player.
@@ -885,6 +895,21 @@ mod tests {
                 g.stats
             );
         }
+    }
+
+    #[test]
+    fn a_shot_in_the_head_counts_double() {
+        let mut g = Game::new(Mission::Arena, 5);
+        let mut t = Thing::new(Kind::Grunt, g.x, g.y - 2.0, 0.42);
+        t.timer = 9.0;
+        g.things = vec![t];
+        aim_at(&mut g, 0);
+        g.fire();
+        assert_eq!((g.things[0].health, g.stats.bullseyes), (2, 0));
+        g.pitch += 0.55 * g.project(&t).unwrap().2;
+        g.fire();
+        assert_eq!(g.stats.bullseyes, 1);
+        assert!(!g.things.iter().any(Thing::shootable));
     }
 
     #[test]

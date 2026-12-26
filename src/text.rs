@@ -74,10 +74,10 @@ pub const BRIEFINGS: [Briefing; 5] = [
         name: ("LACAK", "TRACK"),
         trains: ("MENGIKUTI SASARAN BERGERAK", "FOLLOW A MOVING TARGET"),
         how: [
-            ("HANCURKAN 8 DRON YANG TERBANG.", "DESTROY 8 FLYING DRONES."),
+            ("KALAHKAN 8 MONSTER TERBANG.", "DEFEAT 8 FLYING MONSTERS."),
             (
-                "TAHAN KLIK KIRI DAN IKUTI DRONNYA.",
-                "HOLD LEFT CLICK AND FOLLOW THE DRONE.",
+                "TAHAN KLIK KIRI DAN IKUTI MONSTERNYA.",
+                "HOLD LEFT CLICK AND FOLLOW THE MONSTER.",
             ),
             ("R MENGISI PELURU.", "R RELOADS."),
         ],
@@ -87,16 +87,16 @@ pub const BRIEFINGS: [Briefing; 5] = [
         trains: ("GANTI SENJATA DAN ISI PELURU", "SWITCH WEAPONS AND RELOAD"),
         how: [
             (
-                "DRON MERAH: TEKAN 1. DRON BIRU: TEKAN 2.",
-                "RED DRONE: PRESS 1. BLUE: PRESS 2.",
+                "MONSTER MERAH: TEKAN 1. BIRU: TEKAN 2.",
+                "RED MONSTER: PRESS 1. BLUE: PRESS 2.",
             ),
             (
                 "SENJATA YANG SALAH TIDAK MELUKAI.",
                 "THE WRONG WEAPON DOES NO DAMAGE.",
             ),
             (
-                "R MENGISI PELURU. ADA 20 DRON.",
-                "R RELOADS. THERE ARE 20 DRONES.",
+                "R MENGISI PELURU. ADA 20 MONSTER.",
+                "R RELOADS. THERE ARE 20 MONSTERS.",
             ),
         ],
     },
@@ -106,8 +106,8 @@ pub const BRIEFINGS: [Briefing; 5] = [
         how: [
             ("BERTAHAN SAMPAI 5 GELOMBANG.", "SURVIVE 5 WAVES."),
             (
-                "A DAN D MENGHINDARI BOLA API.",
-                "DODGE THE FIREBALLS WITH A AND D.",
+                "A D HINDARI BOLA API. BIDIK KEPALANYA.",
+                "A D DODGE FIREBALLS. AIM FOR THE HEAD.",
             ),
             (
                 "1 2 SENJATA, R PELURU. AMBIL KOTAK HIJAU.",

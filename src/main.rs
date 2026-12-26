@@ -7,6 +7,7 @@ mod maps;
 mod render;
 mod ruztpi;
 mod save;
+mod sprites;
 mod text;
 mod x11;
 

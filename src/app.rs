@@ -163,7 +163,7 @@ impl App {
         let lang = self.lang;
         if !matches!(self.state, State::Menu) {
             render::world(canvas, art, &self.game, self.step);
-            render::hud(canvas, &self.game, lang);
+            render::hud(canvas, art, &self.game, lang);
         }
         self.buttons = match &self.state {
             State::Menu => render::menu(canvas, lang, self.selected, &self.save),
@@ -242,7 +242,7 @@ pub fn bench() {
         for _ in 0..200 {
             game.angle += 0.0314;
             render::world(&mut canvas, &art, &game, step);
-            render::hud(&mut canvas, &game, Lang::Id);
+            render::hud(&mut canvas, &art, &game, Lang::Id);
         }
         let ms = start.elapsed().as_secs_f32() * 1000.0 / 200.0;
         println!("step {step}: {ms:.2} ms per frame");
