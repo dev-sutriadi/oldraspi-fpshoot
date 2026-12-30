@@ -17,6 +17,8 @@ pub const CLIP: u32 = 6;
 pub const PENALTY: u32 = 150;
 pub const HARMLESS_PENALTY: u32 = 100;
 const RELOAD: f32 = 0.8;
+/// Seconds between shots while the button is held.
+const REPEAT: f32 = 0.5;
 const RISE: f32 = 0.3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -338,7 +340,11 @@ pub struct Input {
     pub pointer: (f32, f32),
     /// Where the button or pen tip went down.
     pub click: Option<(f32, f32)>,
+    /// The button or pen tip is still down.
+    pub held: bool,
     pub reload: bool,
+    /// Keeps the view where it is, however the pointer moves.
+    pub lock: bool,
 }
 
 impl Default for Input {
@@ -346,7 +352,9 @@ impl Default for Input {
         Self {
             pointer: (VIEW_W as f32 / 2.0, VIEW_H as f32 / 2.0),
             click: None,
+            held: false,
             reload: false,
+            lock: false,
         }
     }
 }
@@ -364,6 +372,10 @@ pub struct Hunt {
     /// Where the last shot went, in the arena.
     pub shot: (f32, f32),
     pub ammo: u32,
+    /// The press that is held started on the scene, so it keeps firing.
+    firing: bool,
+    /// Seconds until a held button fires again.
+    wait: f32,
     pub reloading: f32,
     pub flash: f32,
     pub time: f32,
@@ -387,6 +399,8 @@ impl Hunt {
             camera: (WORLD_W - VIEW_W) as f32 / 2.0,
             shot: (0.0, 0.0),
             ammo: CLIP,
+            firing: false,
+            wait: 0.0,
             reloading: 0.0,
             flash: 0.0,
             time: 0.0,
@@ -562,16 +576,23 @@ impl Hunt {
         }
         self.time += dt;
         self.flash = (self.flash - dt).max(0.0);
+        self.wait = (self.wait - dt).max(0.0);
+        self.firing = input.click.is_some() || self.firing && input.held;
         if self.reloading > 0.0 {
             self.reloading = (self.reloading - dt).max(0.0);
             if self.reloading == 0.0 {
                 self.ammo = CLIP;
             }
-        } else if input.reload && self.ammo < CLIP || input.click.is_some() && self.ammo == 0 {
+        } else if input.reload && self.ammo < CLIP {
             self.reloading = RELOAD;
-        } else if let Some((x, y)) = input.click {
-            // Against the picture the player saw: before anything moves.
-            self.shoot(x + self.camera() as f32, y);
+        } else if self.ammo > 0 {
+            // A new click fires at once; holding on fires at a steady pace.
+            let again = (self.firing && self.wait == 0.0).then_some(input.pointer);
+            if let Some((x, y)) = input.click.or(again) {
+                self.wait = REPEAT;
+                // Against the picture the player saw: before anything moves.
+                self.shoot(x + self.camera() as f32, y);
+            }
         }
         for n in &mut self.notes {
             n.age += dt;
@@ -581,7 +602,9 @@ impl Hunt {
             a.age += dt;
         }
         self.actors.retain(|a| a.age < a.stay + RISE * 2.0);
-        self.look(input.pointer.0, dt);
+        if !input.lock {
+            self.look(input.pointer.0, dt);
+        }
         self.next -= dt;
         if self.next <= 0.0 {
             self.spawn();
@@ -659,6 +682,7 @@ mod tests {
                     pointer,
                     click: target.filter(|_| !reload),
                     reload,
+                    ..Default::default()
                 },
                 DT,
             );
@@ -768,7 +792,7 @@ mod tests {
             &Input {
                 pointer: (10.0, 50.0),
                 click: Some((10.0, 50.0)),
-                reload: false,
+                ..Default::default()
             },
             DT,
         );
@@ -776,19 +800,73 @@ mod tests {
     }
 
     #[test]
-    fn the_sixth_shot_needs_a_reload() {
+    fn an_empty_gun_waits_for_a_reload() {
         let mut h = Hunt::new(0, 1);
         let click = Input {
             click: Some((5.0, 5.0)),
             ..Default::default()
         };
-        for _ in 0..7 {
+        for _ in 0..40 {
             h.step(&click, DT);
         }
-        assert_eq!((h.stats.shots, h.ammo), (6, 0));
+        assert_eq!((h.stats.shots, h.ammo, h.reloading), (6, 0, 0.0));
+        h.step(
+            &Input {
+                reload: true,
+                ..Default::default()
+            },
+            DT,
+        );
         for _ in 0..30 {
             h.step(&Input::default(), DT);
         }
         assert_eq!(h.ammo, CLIP);
+    }
+
+    #[test]
+    fn holding_the_button_fires_two_shots_a_second() {
+        let mut h = Hunt::new(0, 1);
+        let held = Input {
+            held: true,
+            ..Default::default()
+        };
+        // A button held since a menu does nothing.
+        h.step(&held, DT);
+        assert_eq!(h.stats.shots, 0);
+        h.step(
+            &Input {
+                click: Some(held.pointer),
+                ..held
+            },
+            DT,
+        );
+        for _ in 0..60 {
+            h.step(&held, DT);
+        }
+        // The click and then one every half second for two seconds.
+        assert!((4..=5).contains(&h.stats.shots), "{}", h.stats.shots);
+        h.step(&Input::default(), DT);
+        let shots = h.stats.shots;
+        for _ in 0..30 {
+            h.step(&held, DT);
+        }
+        assert_eq!(h.stats.shots, shots);
+    }
+
+    #[test]
+    fn a_locked_view_stays_put() {
+        let mut h = Hunt::new(0, 1);
+        let before = h.camera();
+        for _ in 0..30 {
+            h.step(
+                &Input {
+                    pointer: (319.0, 100.0),
+                    lock: true,
+                    ..Default::default()
+                },
+                DT,
+            );
+        }
+        assert_eq!(h.camera(), before);
     }
 }

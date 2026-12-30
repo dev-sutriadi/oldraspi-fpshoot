@@ -187,7 +187,12 @@ pub fn hud(c: &mut Canvas, h: &Hunt, lang: Lang) {
     if h.reloading > 0.0 {
         c.centered(8, 1, WHITE, lang.pick("MENGISI PELURU...", "RELOADING..."));
     } else if h.ammo == 0 {
-        c.centered(8, 1, RED, lang.pick("PELURU HABIS: ISI", "EMPTY: RELOAD"));
+        c.centered(
+            8,
+            1,
+            RED,
+            lang.pick("PELURU HABIS: KLIK KANAN / R", "EMPTY: RIGHT CLICK OR R"),
+        );
     }
     c.rect(0, VIEW_H, W as i32, H as i32 - VIEW_H, PANEL);
     c.rect(0, VIEW_H, W as i32, 1, 0x4a5575);
@@ -268,6 +273,15 @@ pub fn briefing(c: &mut Canvas, lang: Lang, h: &Hunt, selected: usize) -> Vec<Bu
     c.centered(98, 1, RED, &warning);
     portraits(c, h, lang, 110, place.spared, RED);
     c.centered(
+        180,
+        1,
+        GREY,
+        lang.pick(
+            "KLIK KANAN/R: ISI. SHIFT: KUNCI LAYAR.",
+            "RIGHT CLICK/R: RELOAD. SHIFT: LOCK VIEW.",
+        ),
+    );
+    c.centered(
         170,
         1,
         GREY,
@@ -277,7 +291,7 @@ pub fn briefing(c: &mut Canvas, lang: Lang, h: &Hunt, selected: usize) -> Vec<Bu
         ),
     );
     row_of(
-        190,
+        192,
         &[
             (lang.pick("MULAI", "START"), Action::Start),
             (lang.pick("KEMBALI", "BACK"), Action::Menu),
