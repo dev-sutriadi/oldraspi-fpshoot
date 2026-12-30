@@ -32,6 +32,7 @@ pub fn animals() -> Vec<Picture> {
         &include_bytes!("../assets/venomous.bin")[..],
         &include_bytes!("../assets/protected.bin")[..],
         &include_bytes!("../assets/livestock.bin")[..],
+        &include_bytes!("../assets/shore.bin")[..],
     ]
     .into_iter()
     .flat_map(read)
