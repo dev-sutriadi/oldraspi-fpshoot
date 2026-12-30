@@ -33,6 +33,8 @@ pub struct Events {
     pub keys: Vec<u32>,
     /// Left button pressed, in frame coordinates.
     pub click: Option<(i32, i32)>,
+    /// Where the pointer is now while it is not grabbed, in frame coordinates.
+    pub at: (i32, i32),
     /// Pointer position when it moved, in frame coordinates.
     pub pointer: Option<(i32, i32)>,
     pub held: bool,
@@ -55,6 +57,8 @@ pub struct Screen {
     wm_state: Atom,
     state_fullscreen: Atom,
     blank_cursor: Cursor,
+    /// The ring shown as the pointer, and the frame scale it was made for.
+    ring: Option<(usize, Cursor)>,
     depth: u8,
     bytes: usize,
     masks: [u32; 3],
@@ -241,6 +245,7 @@ impl Screen {
             wm_state,
             state_fullscreen,
             blank_cursor,
+            ring: None,
             depth,
             masks,
             width,
@@ -288,6 +293,84 @@ impl Screen {
             self.grabbed = false;
         }
         Ok(())
+    }
+
+    /// Shows the pointer as an aim circle, or as usual. The X server draws it,
+    /// so it follows a mouse or pen tablet without waiting for the game.
+    pub fn aim_cursor(&mut self, on: bool) -> Result<(), Box<dyn Error>> {
+        let wanted = on.then(|| scale_for(self.window, self.width, self.height).min(3));
+        if wanted == self.ring.map(|r| r.0) {
+            return Ok(());
+        }
+        let cursor = match wanted {
+            Some(scale) => self.make_ring(scale)?,
+            None => x11rb::NONE,
+        };
+        self.conn
+            .change_window_attributes(self.win, &ChangeWindowAttributesAux::new().cursor(cursor))?;
+        if let Some((_, old)) = self.ring.take() {
+            self.conn.free_cursor(old)?;
+        }
+        self.ring = wanted.map(|scale| (scale, cursor));
+        Ok(())
+    }
+
+    /// A white ring with a dot and four ticks, edged in black.
+    fn make_ring(&self, scale: usize) -> Result<Cursor, Box<dyn Error>> {
+        let radius = 9.0 * scale as f32;
+        let middle = radius as i16 + 3;
+        let size = middle as u16 * 2 + 1;
+        let thick = scale as f32 * 0.6;
+        let (mut white, mut edged) = (Vec::new(), Vec::new());
+        for y in 0..size as i16 {
+            for x in 0..size as i16 {
+                let (i, j) = ((x - middle) as f32, (y - middle) as f32);
+                let d = (i * i + j * j).sqrt();
+                let along = i.abs().min(j.abs());
+                let tick = d > radius - 4.0 && d <= radius + 2.0;
+                // Distance outside the painted shape.
+                let mut off = ((d - radius).abs() - thick).min(d - thick * 1.5);
+                if tick {
+                    off = off.min(along - thick);
+                }
+                if off <= 0.0 {
+                    white.push(Point { x, y });
+                }
+                if off <= 1.2 {
+                    edged.push(Point { x, y });
+                }
+            }
+        }
+        let cursor = self.conn.generate_id()?;
+        let mut bitmaps = [0; 2];
+        for (bitmap, points) in bitmaps.iter_mut().zip([&white, &edged]) {
+            *bitmap = self.conn.generate_id()?;
+            let gc = self.conn.generate_id()?;
+            self.conn.create_pixmap(1, *bitmap, self.win, size, size)?;
+            self.conn
+                .create_gc(gc, *bitmap, &CreateGCAux::new().foreground(0))?;
+            let all = Rectangle {
+                x: 0,
+                y: 0,
+                width: size,
+                height: size,
+            };
+            self.conn.poly_fill_rectangle(*bitmap, gc, &[all])?;
+            self.conn.change_gc(gc, &ChangeGCAux::new().foreground(1))?;
+            self.conn
+                .poly_point(CoordMode::ORIGIN, *bitmap, gc, points)?;
+            self.conn.free_gc(gc)?;
+        }
+        let hot = middle as u16;
+        self.conn
+            .create_cursor(
+                cursor, bitmaps[0], bitmaps[1], 65535, 65535, 65535, 0, 0, 0, hot, hot,
+            )?
+            .check()?;
+        for bitmap in bitmaps {
+            self.conn.free_pixmap(bitmap)?;
+        }
+        Ok(cursor)
     }
 
     fn centre(&self) -> (i16, i16) {
@@ -358,6 +441,7 @@ impl Screen {
             }
             let pointer = pointer.reply()?;
             out.held = self.focused && pointer.mask.contains(KeyButMask::BUTTON1);
+            out.at = self.to_frame(pointer.win_x, pointer.win_y);
             if self.grabbed {
                 out.dx = (pointer.win_x - cx) as i32;
                 out.dy = (pointer.win_y - cy) as i32;

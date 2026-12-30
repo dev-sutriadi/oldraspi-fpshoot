@@ -1,8 +1,8 @@
 //! Ruztpi Shoot: a 2D hunt for venomous animals that leaves protected ones alone.
 
 mod app;
+mod art;
 mod hunt;
-mod hunt_art;
 mod save;
 mod view;
 

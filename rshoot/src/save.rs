@@ -1,4 +1,4 @@
-//! Records and settings in `~/.local/share/rshoot/save.txt`.
+//! Records in `~/.local/share/rshoot/save.txt`.
 
 use crate::hunt::STAGES;
 use std::path::PathBuf;
@@ -7,8 +7,6 @@ use std::path::PathBuf;
 pub struct Save {
     pub best: [u32; STAGES],
     pub stars: [u8; STAGES],
-    /// Mouse sensitivity, 1 to 20.
-    pub sensitivity: u32,
 }
 
 impl Default for Save {
@@ -16,7 +14,6 @@ impl Default for Save {
         Self {
             best: [0; STAGES],
             stars: [0; STAGES],
-            sensitivity: 8,
         }
     }
 }
@@ -29,7 +26,6 @@ impl Save {
             let key = words.next().unwrap_or("");
             let n: Vec<u32> = words.filter_map(|w| w.parse().ok()).collect();
             match (key, n.as_slice()) {
-                ("sensitivity", [v]) => save.sensitivity = (*v).clamp(1, 20),
                 ("place", [i, best, stars]) if (*i as usize) < STAGES => {
                     save.best[*i as usize] = *best;
                     save.stars[*i as usize] = (*stars).min(3) as u8;
@@ -41,7 +37,7 @@ impl Save {
     }
 
     pub fn format(&self) -> String {
-        let mut out = format!("sensitivity {}\n", self.sensitivity);
+        let mut out = String::new();
         for i in 0..STAGES {
             out += &format!("place {i} {} {}\n", self.best[i], self.stars[i]);
         }
@@ -94,16 +90,12 @@ mod tests {
         let mut s = Save::default();
         assert!(s.record(2, 900, 2));
         assert!(!s.record(2, 100, 1));
-        s.sensitivity = 13;
         assert_eq!(Save::parse(&s.format()), s);
         assert_eq!((s.best[2], s.stars[2]), (900, 2));
     }
 
     #[test]
     fn ignores_damaged_lines() {
-        assert_eq!(
-            Save::parse("place 99 1 1\nsensitivity x\n???"),
-            Save::default()
-        );
+        assert_eq!(Save::parse("place 99 1 1\nplace x\n???"), Save::default());
     }
 }

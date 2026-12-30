@@ -1,6 +1,6 @@
 //! Screens and the main loop.
 
-use crate::hunt::{Hunt, Input, STAGES};
+use crate::hunt::{Hunt, Input, STAGES, VIEW_H, VIEW_W};
 use crate::save::Save;
 use crate::view::{self, Action, Button, Report};
 use ruztpi_common::canvas::{self, Canvas, H, W};
@@ -58,16 +58,6 @@ impl App {
                 self.go(State::Playing, 0);
             }
             Action::Menu => self.go(State::Menu, stage),
-            Action::Softer | Action::Sharper => {
-                let s = self.save.sensitivity;
-                self.save.sensitivity = if action == Action::Softer {
-                    s - 1
-                } else {
-                    s + 1
-                }
-                .clamp(1, 20);
-                self.save.store();
-            }
             Action::Language => {
                 self.lang = if self.lang == Lang::Id {
                     Lang::En
@@ -124,16 +114,22 @@ impl App {
     }
 
     fn play(&mut self, events: &Events, dt: f32) {
-        if events.lost_focus || events.keys.contains(&x11::ESCAPE) {
+        let touched = |(x, y, w, h): (i32, i32, i32, i32)| {
+            events
+                .click
+                .is_some_and(|(px, py)| px >= x && px < x + w && py >= y && py < y + h)
+        };
+        if events.lost_focus || events.keys.contains(&x11::ESCAPE) || touched(view::PAUSE_AREA) {
             return self.go(State::Paused, 0);
         }
+        let inside =
+            |(x, y): (i32, i32)| (x.clamp(0, VIEW_W - 1) as f32, y.clamp(0, VIEW_H - 1) as f32);
         let input = Input {
-            dx: events.dx as f32,
-            dy: events.dy as f32,
-            click: events.click.is_some(),
-            reload: events.keys.contains(&('r' as u32)),
+            pointer: inside(events.at),
+            click: events.click.filter(|&(_, y)| y < VIEW_H).map(inside),
+            reload: events.keys.contains(&('r' as u32)) || touched(view::AMMO_AREA),
         };
-        self.hunt.step(&input, dt, self.save.sensitivity);
+        self.hunt.step(&input, dt);
         if self.hunt.over {
             let outcome = self.hunt.outcome();
             let record = self
@@ -154,7 +150,7 @@ impl App {
             State::Menu => view::menu(canvas, lang, selected, &self.save),
             State::Briefing => view::briefing(canvas, lang, &self.hunt, selected),
             State::Playing => Vec::new(),
-            State::Paused => view::pause(canvas, lang, selected, self.save.sensitivity),
+            State::Paused => view::pause(canvas, lang, selected),
             State::Results(r) => view::results(canvas, lang, &self.hunt, r, selected),
         };
     }
@@ -200,7 +196,7 @@ pub fn run(fullscreen: bool) -> Result<(), Box<dyn Error>> {
         } else {
             app.navigate(&events);
         }
-        screen.grab(matches!(app.state, State::Playing))?;
+        screen.aim_cursor(matches!(app.state, State::Playing))?;
         app.draw(&mut canvas);
         frames += 1;
         if since.elapsed() >= Duration::from_secs(1) {
@@ -221,14 +217,14 @@ pub fn bench() {
     let mut canvas = Canvas::new();
     let mut hunt = Hunt::new(0, 1);
     let start = Instant::now();
-    for _ in 0..200 {
+    for i in 0..200 {
+        let pointer = (if i < 100 { 319.0 } else { 0.0 }, 100.0);
         hunt.step(
             &Input {
-                dx: 4.0,
+                pointer,
                 ..Default::default()
             },
             0.033,
-            8,
         );
         view::scene(&mut canvas, &hunt, Lang::Id);
         view::hud(&mut canvas, &hunt, Lang::Id);

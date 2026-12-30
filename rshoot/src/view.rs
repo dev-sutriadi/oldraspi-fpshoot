@@ -1,7 +1,8 @@
 //! Draws the hunting game: the scene, the aim circle and its screens.
 
 use crate::hunt::{
-    Animal, Hunt, Outcome, CLIP, PENALTY, PLACES, ROUND, STAGES, VIEW_H, VIEW_W, WORLD_W,
+    Animal, Hunt, Outcome, CLIP, FARM_PENALTY, PENALTY, PLACES, ROUND, STAGES, VIEW_H, VIEW_W,
+    WORLD_W,
 };
 use crate::save::Save;
 use ruztpi_common::canvas::{
@@ -11,6 +12,10 @@ use ruztpi_common::font;
 use ruztpi_common::lang::Lang;
 use ruztpi_common::picture::{Picture, CLEAR};
 
+/// Touch areas of the status bar, so a pen needs no keyboard.
+pub const PAUSE_AREA: (i32, i32, i32, i32) = (196, VIEW_H + 4, 28, 24);
+pub const AMMO_AREA: (i32, i32, i32, i32) = (236, VIEW_H, 84, 32);
+
 /// What a button of a menu screen does.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
@@ -19,8 +24,6 @@ pub enum Action {
     Resume,
     Retry,
     Menu,
-    Softer,
-    Sharper,
     Language,
     Quit,
 }
@@ -58,15 +61,12 @@ pub fn menu(c: &mut Canvas, lang: Lang, selected: usize, save: &Save) -> Vec<But
         buttons.push(b);
     }
     let y = 205;
-    c.text(10, y + 5, 1, GREY, &format!("MOUSE {}", save.sensitivity));
     let small = [
-        ((68, y, 18, 18, Action::Softer), "-"),
-        ((90, y, 18, 18, Action::Sharper), "+"),
         (
-            (182, y, 58, 18, Action::Language),
+            (96, y, 58, 18, Action::Language),
             lang.pick("ENGLISH", "BAHASA"),
         ),
-        ((250, y, 60, 18, Action::Quit), lang.pick("KELUAR", "QUIT")),
+        ((166, y, 60, 18, Action::Quit), lang.pick("KELUAR", "QUIT")),
     ];
     for (b, label) in small {
         button(c, b, label, selected == buttons.len());
@@ -81,10 +81,10 @@ pub fn menu(c: &mut Canvas, lang: Lang, selected: usize, save: &Save) -> Vec<But
     buttons
 }
 
-pub fn pause(c: &mut Canvas, lang: Lang, selected: usize, sensitivity: u32) -> Vec<Button> {
+pub fn pause(c: &mut Canvas, lang: Lang, selected: usize) -> Vec<Button> {
     dim(c);
     c.centered(60, 3, YELLOW, lang.pick("JEDA", "PAUSED"));
-    let mut buttons = row_of(
+    row_of(
         112,
         &[
             (lang.pick("LANJUT", "RESUME"), Action::Resume),
@@ -93,24 +93,7 @@ pub fn pause(c: &mut Canvas, lang: Lang, selected: usize, sensitivity: u32) -> V
         ],
         selected,
         c,
-    );
-    c.centered(
-        152,
-        1,
-        GREY,
-        &format!(
-            "{} {sensitivity}",
-            lang.pick("KEPEKAAN MOUSE", "MOUSE SENSITIVITY")
-        ),
-    );
-    for (b, label) in [
-        ((132, 166, 24, 18, Action::Softer), "-"),
-        ((164, 166, 24, 18, Action::Sharper), "+"),
-    ] {
-        button(c, b, label, selected == buttons.len());
-        buttons.push(b);
-    }
-    buttons
+    )
 }
 
 /// A picture stretched to a `size` wide square at (left, top), cut at `bottom`.
@@ -143,7 +126,8 @@ fn cover(c: &mut Canvas, p: &Picture, left: i32, top: i32) {
 
 pub fn scene(c: &mut Canvas, h: &Hunt, lang: Lang) {
     let cam = h.camera();
-    for (row, line) in h.background.chunks(WORLD_W as usize).enumerate() {
+    let rows = h.background.px.chunks(WORLD_W as usize);
+    for (row, line) in rows.enumerate() {
         c.px[row * W..][..W].copy_from_slice(&line[cam as usize..][..W]);
     }
     for (i, spot) in h.spots.iter().enumerate() {
@@ -152,15 +136,20 @@ pub fn scene(c: &mut Canvas, h: &Hunt, lang: Lang) {
             let half = spot.size / 2.0;
             blit(
                 c,
-                &h.pictures[actor.animal as usize],
+                h.picture(actor),
                 (x - half).round() as i32 - cam,
                 (y - half).round() as i32,
                 spot.size as i32,
-                spot.mirror,
+                actor.facing < 0.0,
                 VIEW_H,
             );
         }
         cover(c, &spot.cover, spot.left - cam, spot.top);
+    }
+    if h.flash > 0.0 {
+        let (x, y) = (h.shot.0 as i32 - cam, (h.shot.1 as i32).min(VIEW_H - 6));
+        c.disc(x, y, 5, YELLOW);
+        c.disc(x, y, 2, WHITE);
     }
     // Arrows for animals out of view. One colour: they say where, not what.
     for actor in &h.actors {
@@ -168,10 +157,13 @@ pub fn scene(c: &mut Canvas, h: &Hunt, lang: Lang) {
         let x = x as i32 - cam;
         let y = (y as i32).clamp(20, VIEW_H - 8);
         for i in 0..6 {
+            let (w, tall) = (1, i * 2 + 1);
             if x < 0 {
-                c.rect(3 + i, y - i, 1, i * 2 + 1, WHITE);
+                c.rect(3 + i, y - i - 1, w, tall + 2, INK);
+                c.rect(3 + i, y - i, w, tall, WHITE);
             } else if x >= VIEW_W {
-                c.rect(VIEW_W - 4 - i, y - i, 1, i * 2 + 1, WHITE);
+                c.rect(VIEW_W - 4 - i, y - i - 1, w, tall + 2, INK);
+                c.rect(VIEW_W - 4 - i, y - i, w, tall, WHITE);
             }
         }
     }
@@ -180,8 +172,7 @@ pub fn scene(c: &mut Canvas, h: &Hunt, lang: Lang) {
         let (text, color) = if n.points > 0 {
             (format!("+{} {name}", n.points), YELLOW)
         } else {
-            let kept = lang.pick("DILINDUNGI!", "PROTECTED!");
-            (format!("{} {name} {kept}", n.points), RED)
+            (format!("{} {name}!", n.points), RED)
         };
         let width = font::width(&text, 1);
         let x = (n.x as i32 - cam - width / 2).clamp(2, (VIEW_W - width - 2).max(2));
@@ -190,43 +181,13 @@ pub fn scene(c: &mut Canvas, h: &Hunt, lang: Lang) {
     }
 }
 
-/// A ring with a dot, without hands or a weapon. It never changes colour over
-/// an animal, so it does not tell venomous and protected apart.
-fn circle(c: &mut Canvas, x: i32, y: i32, radius: f32, color: u32) {
-    let r = radius as i32 + 2;
-    for j in -r..=r {
-        for i in -r..=r {
-            let d = ((i * i + j * j) as f32).sqrt();
-            let ring = (d - radius).abs();
-            let tick = (i == 0 || j == 0) && d > radius - 3.0 && d <= radius + 2.0;
-            if y + j >= VIEW_H {
-                continue;
-            }
-            if ring < 0.7 || tick || (i == 0 && j == 0) {
-                c.dot(x + i, y + j, color);
-            } else if ring < 1.6 {
-                c.dot(x + i, y + j, INK);
-            }
-        }
-    }
-}
-
+/// The status bar. The aim circle itself is the X pointer, so it moves as fast
+/// as the pen does however long a frame takes.
 pub fn hud(c: &mut Canvas, h: &Hunt, lang: Lang) {
-    let (x, y) = (h.aim.0 as i32 - h.camera(), h.aim.1 as i32);
-    if h.flash > 0.0 {
-        c.disc(x, y, 4, YELLOW);
-    }
-    let radius = if h.flash > 0.0 { 12.0 } else { 9.0 };
-    circle(c, x, y, radius, WHITE);
     if h.reloading > 0.0 {
-        c.centered(8, 1, YELLOW, lang.pick("MENGISI PELURU...", "RELOADING..."));
+        c.centered(8, 1, WHITE, lang.pick("MENGISI PELURU...", "RELOADING..."));
     } else if h.ammo == 0 {
-        c.centered(
-            8,
-            1,
-            RED,
-            lang.pick("TEKAN R: ISI PELURU", "PRESS R TO RELOAD"),
-        );
+        c.centered(8, 1, RED, lang.pick("PELURU HABIS: ISI", "EMPTY: RELOAD"));
     }
     c.rect(0, VIEW_H, W as i32, H as i32 - VIEW_H, PANEL);
     c.rect(0, VIEW_H, W as i32, 1, 0x4a5575);
@@ -236,18 +197,16 @@ pub fn hud(c: &mut Canvas, h: &Hunt, lang: Lang) {
     let left = (ROUND - h.time).max(0.0).ceil();
     let color = if left <= 10.0 { RED } else { WHITE };
     c.text(6, bottom, 1, color, &clock(left));
-    c.text(58, top, 1, GREY, lang.pick("NILAI", "SCORE"));
-    c.text(58, bottom, 1, WHITE, &h.score.to_string());
-    c.text(
-        126,
-        top,
-        1,
-        GREY,
-        lang.pick("DILINDUNGI KENA", "PROTECTED HIT"),
-    );
-    let color = if h.stats.protected > 0 { RED } else { GREEN };
-    c.text(126, bottom, 1, color, &h.stats.protected.to_string());
-    c.right(314, top, 1, GREY, lang.pick("PELURU (R)", "AMMO (R)"));
+    c.text(52, top, 1, GREY, lang.pick("NILAI", "SCORE"));
+    c.text(52, bottom, 1, WHITE, &h.score.to_string());
+    c.text(100, top, 1, GREY, lang.pick("SALAH TEMBAK", "WRONG SHOTS"));
+    let color = if h.stats.wrong > 0 { RED } else { GREEN };
+    c.text(100, bottom, 1, color, &h.stats.wrong.to_string());
+    let (x, y, w, height) = PAUSE_AREA;
+    c.rect(x, y, w, height, 0x4a5575);
+    c.rect(x + 9, y + 6, 3, 12, WHITE);
+    c.rect(x + 16, y + 6, 3, 12, WHITE);
+    c.right(314, top, 1, GREY, lang.pick("ISI ULANG (R)", "RELOAD (R)"));
     for i in 0..CLIP {
         let x = 314 - (CLIP - i) as i32 * 9;
         let color = if i < h.ammo { YELLOW } else { 0x424a60 };
@@ -261,8 +220,16 @@ fn portraits(c: &mut Canvas, h: &Hunt, lang: Lang, y: i32, animals: &[Animal], c
     for (i, &a) in animals.iter().enumerate() {
         let mid = step * i as i32 + step / 2;
         c.rect(mid - 25, y - 1, 50, 42, color);
-        c.rect(mid - 24, y, 48, 40, 0xb8c8b0);
-        blit(c, &h.pictures[a as usize], mid - 20, y, 40, false, H as i32);
+        c.rect(mid - 24, y, 48, 40, 0xdce8d0);
+        blit(
+            c,
+            &h.pictures[a as usize * 4],
+            mid - 20,
+            y,
+            40,
+            false,
+            H as i32,
+        );
         let name = lang.pick(a.name().0, a.name().1);
         c.text(mid - font::width(name, 1) / 2, y + 44, 1, WHITE, name);
     }
@@ -279,16 +246,27 @@ pub fn briefing(c: &mut Canvas, lang: Lang, h: &Hunt, selected: usize) -> Vec<Bu
         lang.pick("TEMBAK YANG BERBISA: +100", "SHOOT THE VENOMOUS: +100"),
     );
     portraits(c, h, lang, 40, &place.venomous, GREEN);
-    let warning = lang.pick("JANGAN TEMBAK, DILINDUNGI:", "HOLD FIRE, PROTECTED:");
-    c.centered(98, 1, RED, &format!("{warning} -{PENALTY}"));
-    portraits(c, h, lang, 110, &place.protected, RED);
+    let farm = place.spared[0].kind() == crate::hunt::Kind::Livestock;
+    let warning = if farm {
+        format!(
+            "{} -{FARM_PENALTY}",
+            lang.pick("JANGAN TEMBAK, TERNAK WARGA:", "HOLD FIRE, FARM ANIMALS:")
+        )
+    } else {
+        format!(
+            "{} -{PENALTY}",
+            lang.pick("JANGAN TEMBAK, DILINDUNGI:", "HOLD FIRE, PROTECTED:")
+        )
+    };
+    c.centered(98, 1, RED, &warning);
+    portraits(c, h, lang, 110, place.spared, RED);
     c.centered(
         170,
         1,
         GREY,
         lang.pick(
-            "60 DETIK. CEPAT = +50. R ISI PELURU.",
-            "60 SECONDS. QUICK = +50. R RELOADS.",
+            "60 DETIK. CEPAT = +50. PENA ATAU MOUSE.",
+            "60 SECONDS. QUICK = +50. PEN OR MOUSE.",
         ),
     );
     row_of(
@@ -322,8 +300,8 @@ pub fn results(c: &mut Canvas, lang: Lang, h: &Hunt, r: &Report, selected: usize
             s.hits.to_string(),
         ),
         (
-            lang.pick("DILINDUNGI KENA", "PROTECTED HIT"),
-            s.protected.to_string(),
+            lang.pick("SALAH TEMBAK", "WRONG SHOTS"),
+            s.wrong.to_string(),
         ),
         (
             lang.pick("AKURASI", "ACCURACY"),
@@ -385,13 +363,13 @@ mod tests {
             for (stage, place) in PLACES.iter().enumerate() {
                 let mut h = Hunt::new(stage, 3);
                 for _ in 0..90 {
-                    h.step(&Default::default(), 1.0 / 30.0, 8);
+                    h.step(&Default::default(), 1.0 / 30.0);
                 }
                 scene(&mut c, &h, lang);
                 hud(&mut c, &h, lang);
                 briefing(&mut c, lang, &h, 0);
-                pause(&mut c, lang, 0, 8);
-                assert_eq!(menu(&mut c, lang, 0, &Default::default()).len(), 9);
+                pause(&mut c, lang, 0);
+                assert_eq!(menu(&mut c, lang, 0, &Default::default()).len(), 7);
                 let report = Report {
                     outcome: h.outcome(),
                     record: true,
@@ -399,10 +377,13 @@ mod tests {
                 results(&mut c, lang, &h, &report, 0);
                 let names = place.venomous.map(|a| lang.pick(a.name().0, a.name().1));
                 assert!(font::width(&names.join(", "), 1) <= 250, "{names:?}");
-                for a in place.venomous.iter().chain(&place.protected) {
+                for a in place.venomous.iter().chain(place.spared) {
                     let name = lang.pick(a.name().0, a.name().1);
                     assert!(name.bytes().all(font::has), "no glyph in {name:?}");
-                    assert!(font::width(name, 1) <= 104, "{name} is too wide");
+                    assert!(
+                        font::width(name, 1) <= 320 / place.spared.len().max(3) as i32,
+                        "{name} is too wide"
+                    );
                 }
             }
         }
