@@ -1,8 +1,8 @@
 //! Draws the hunting game: the scene, the aim circle and its screens.
 
 use crate::hunt::{
-    Animal, Hunt, Outcome, CLIP, FARM_PENALTY, PENALTY, PLACES, ROUND, STAGES, VIEW_H, VIEW_W,
-    WORLD_W,
+    Animal, Hunt, Kind, Outcome, CLIP, HARMLESS_PENALTY, PENALTY, PLACES, ROUND, STAGES, VIEW_H,
+    VIEW_W, WORLD_W,
 };
 use crate::save::Save;
 use ruztpi_common::canvas::{
@@ -246,18 +246,25 @@ pub fn briefing(c: &mut Canvas, lang: Lang, h: &Hunt, selected: usize) -> Vec<Bu
         lang.pick("TEMBAK YANG BERBISA: +100", "SHOOT THE VENOMOUS: +100"),
     );
     portraits(c, h, lang, 40, &place.venomous, GREEN);
-    let farm = place.spared[0].kind() == crate::hunt::Kind::Livestock;
-    let warning = if farm {
+    let all = |kind| place.spared.iter().all(|a| a.kind() == kind);
+    let warning = if all(Kind::Harmless) {
         format!(
-            "{} -{FARM_PENALTY}",
+            "{} -{HARMLESS_PENALTY}",
             lang.pick("JANGAN TEMBAK, TERNAK WARGA:", "HOLD FIRE, FARM ANIMALS:")
         )
-    } else {
+    } else if all(Kind::Protected) {
         format!(
             "{} -{PENALTY}",
             lang.pick("JANGAN TEMBAK, DILINDUNGI:", "HOLD FIRE, PROTECTED:")
         )
+    } else {
+        format!(
+            "{} -{HARMLESS_PENALTY}, {} -{PENALTY}",
+            lang.pick("JANGAN TEMBAK:", "HOLD FIRE:"),
+            lang.pick("PENYU DAN PINGUIN", "TURTLE AND PENGUIN")
+        )
     };
+    debug_assert!(font::width(&warning, 1) <= W as i32, "{warning}");
     c.centered(98, 1, RED, &warning);
     portraits(c, h, lang, 110, place.spared, RED);
     c.centered(
@@ -377,13 +384,14 @@ mod tests {
                 results(&mut c, lang, &h, &report, 0);
                 let names = place.venomous.map(|a| lang.pick(a.name().0, a.name().1));
                 assert!(font::width(&names.join(", "), 1) <= 250, "{names:?}");
-                for a in place.venomous.iter().chain(place.spared) {
-                    let name = lang.pick(a.name().0, a.name().1);
-                    assert!(name.bytes().all(font::has), "no glyph in {name:?}");
-                    assert!(
-                        font::width(name, 1) <= 320 / place.spared.len().max(3) as i32,
-                        "{name} is too wide"
-                    );
+                // Each row of portraits shares the width of the screen.
+                for row in [&place.venomous[..], place.spared] {
+                    for a in row {
+                        let name = lang.pick(a.name().0, a.name().1);
+                        assert!(name.bytes().all(font::has), "no glyph in {name:?}");
+                        let room = 320 / row.len().max(3) as i32;
+                        assert!(font::width(name, 1) <= room, "{name} is too wide");
+                    }
                 }
             }
         }

@@ -3,7 +3,7 @@
 
 Usage: convert.py FOLDER, with latar.png (five background strips), benda.png
 (5 x 5 things to hide behind) and hewan-berbisa.png, hewan-dilindungi.png,
-ternak.png (5 animals x 4 frames each). Needs Pillow.
+ternak.png (5 animals x 4 frames each) and pantai.png (4 x 4). Needs Pillow.
 
 A .bin file is: u16 count, 256 colours as u32 (0 is see-through), then per
 picture u16 width, u16 height and one palette index per pixel.
@@ -38,12 +38,12 @@ def solid(image):
     return image.getchannel("A").point(lambda a: 255 if a > 128 else 0)
 
 
-def split(sheet, columns):
+def split(sheet, columns, lines=5):
     """The cells of a sheet, row by row, each trimmed to what is painted."""
     mask = solid(sheet)
     width, height = sheet.size
     rows = runs([mask.crop((0, y, width, y + 1)).getbbox() is not None for y in range(height)])
-    assert len(rows) == 5, rows
+    assert len(rows) == lines, rows
     out = []
     for top, bottom in rows:
         count = [mask.crop((x, top, x + 1, bottom)).histogram()[255] for x in range(width)]
@@ -51,7 +51,8 @@ def split(sheet, columns):
         cuts = [0]
         for i in range(1, columns):
             middle = width * i // columns
-            cuts.append(min(range(middle - 60, middle + 60), key=lambda x: (count[x], abs(x - middle))))
+            reach = width // columns // 4
+            cuts.append(min(range(middle - reach, middle + reach), key=lambda x: (count[x], abs(x - middle))))
         cuts.append(width)
         row = []
         for left, right in zip(cuts, cuts[1:]):
@@ -95,9 +96,9 @@ def write(name, pictures):
     print(name, len(out))
 
 
-def animals(sheet, size=64):
+def animals(sheet, size=64, lines=5):
     out = []
-    for frames in split(sheet, 4):
+    for frames in split(sheet, 4, lines):
         scale = size / max(max(f.width, f.height) for f in frames)
         for f in frames:
             small = shrink(f, max(round(f.width * scale), 1), max(round(f.height * scale), 1))
@@ -116,6 +117,7 @@ def main(source):
                         ("protected.bin", "hewan-dilindungi.png"),
                         ("livestock.bin", "ternak.png")]:
         write(name, animals(load(sheet)))
+    write("shore.bin", animals(load("pantai.png"), lines=4))
 
     props = []
     for row in split(load("benda.png"), 5):

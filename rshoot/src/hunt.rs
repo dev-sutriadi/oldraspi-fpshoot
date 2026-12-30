@@ -1,5 +1,5 @@
 //! The hunting game: venomous animals come out from cover and are worth points,
-//! protected animals and livestock must be left alone. No X11 here, so it can
+//! protected and harmless animals must be left alone. No X11 here, so it can
 //! be tested.
 
 use crate::art;
@@ -15,7 +15,7 @@ pub const STAGES: usize = 5;
 pub const ROUND: f32 = 60.0;
 pub const CLIP: u32 = 6;
 pub const PENALTY: u32 = 150;
-pub const FARM_PENALTY: u32 = 100;
+pub const HARMLESS_PENALTY: u32 = 100;
 const RELOAD: f32 = 0.8;
 const RISE: f32 = 0.3;
 
@@ -36,18 +36,23 @@ pub enum Animal {
     Sheep,
     Rooster,
     Pig,
+    Penguin,
+    Crab,
+    Hermit,
+    Gull,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Venomous,
     Protected,
-    Livestock,
+    /// Livestock and the small life of the shore.
+    Harmless,
 }
 
 impl Animal {
     #[cfg(test)]
-    pub const ALL: [Animal; 15] = [
+    pub const ALL: [Animal; 19] = [
         Animal::Cobra,
         Animal::Scorpion,
         Animal::Viper,
@@ -63,13 +68,27 @@ impl Animal {
         Animal::Sheep,
         Animal::Rooster,
         Animal::Pig,
+        Animal::Penguin,
+        Animal::Crab,
+        Animal::Hermit,
+        Animal::Gull,
     ];
 
     pub fn kind(self) -> Kind {
         match self as usize {
             0..5 => Kind::Venomous,
-            5..10 => Kind::Protected,
-            _ => Kind::Livestock,
+            5..10 | 15 => Kind::Protected,
+            _ => Kind::Harmless,
+        }
+    }
+
+    /// Pixels walked per second once out of cover.
+    fn pace(self) -> f32 {
+        match self {
+            Animal::Penguin | Animal::Gull => 30.0,
+            Animal::Crab => 36.0,
+            Animal::Hermit => 22.0,
+            _ => 12.0,
         }
     }
 
@@ -95,6 +114,10 @@ impl Animal {
             Animal::Sheep => ("DOMBA", "SHEEP"),
             Animal::Rooster => ("AYAM", "ROOSTER"),
             Animal::Pig => ("BABI", "PIG"),
+            Animal::Penguin => ("PINGUIN", "PENGUIN"),
+            Animal::Crab => ("KEPITING", "CRAB"),
+            Animal::Hermit => ("KELOMANG", "HERMIT"),
+            Animal::Gull => ("CAMAR", "SEAGULL"),
         }
     }
 }
@@ -135,7 +158,13 @@ pub const PLACES: [Stage; STAGES] = [
     Stage {
         name: ("PANTAI", "BEACH"),
         venomous: [Animal::Lionfish, Animal::Scorpion, Animal::Wasp],
-        spared: &[Animal::Turtle, Animal::Hornbill],
+        spared: &[
+            Animal::Turtle,
+            Animal::Penguin,
+            Animal::Crab,
+            Animal::Hermit,
+            Animal::Gull,
+        ],
         tall: 15,
         low: [16, 17, 18, 19],
     },
@@ -403,7 +432,7 @@ impl Hunt {
         let out = (a.age / RISE)
             .min((a.stay + RISE * 2.0 - a.age) / RISE)
             .clamp(0.0, 1.0);
-        let walk = a.facing * (a.age - RISE).max(0.0) * 12.0;
+        let walk = a.facing * (a.age - RISE).max(0.0) * a.animal.pace();
         let x = s.hidden.0 + (s.shown.0 - s.hidden.0) * out + walk;
         let mut y = s.hidden.1 + (s.shown.1 - s.hidden.1) * out - s.size / 2.0;
         if a.animal.flies() {
@@ -506,7 +535,7 @@ impl Hunt {
         let penalty = match actor.animal.kind() {
             Kind::Venomous => None,
             Kind::Protected => Some(PENALTY),
-            Kind::Livestock => Some(FARM_PENALTY),
+            Kind::Harmless => Some(HARMLESS_PENALTY),
         };
         let points = if let Some(lost) = penalty {
             self.stats.wrong += 1;
@@ -692,6 +721,22 @@ mod tests {
                     assert!(open_pixel(&h, 0).is_some(), "{stage} {animal:?} at {spot}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn shore_animals_walk_both_ways() {
+        let h = Hunt::new(3, 1);
+        for facing in [-1.0, 1.0] {
+            let at = |age| Actor {
+                animal: Animal::Crab,
+                spot: 0,
+                age,
+                stay: 2.0,
+                facing,
+            };
+            let walked = h.place(&at(1.3)).0 - h.place(&at(0.3)).0;
+            assert!((walked - facing * 36.0).abs() < 0.1, "{walked}");
         }
     }
 
