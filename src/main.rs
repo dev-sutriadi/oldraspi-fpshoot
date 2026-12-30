@@ -1,19 +1,14 @@
-//! Ruztpi Arena: a small first-person shooter that trains mouse and keyboard,
-//! and a 2D hunt for venomous animals.
+//! Ruztpi Arena: a small first-person shooter that trains mouse and keyboard.
 
 mod app;
-mod font;
 mod game;
-mod hunt;
-mod hunt_art;
-mod hunt_view;
 mod maps;
 mod render;
-mod ruztpi;
 mod save;
 mod sprites;
 mod text;
-mod x11;
+
+use ruztpi_common::x11;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

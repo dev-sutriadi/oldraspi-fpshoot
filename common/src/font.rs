@@ -61,7 +61,7 @@ pub fn width(s: &str, scale: i32) -> i32 {
     (s.len() as i32 * 6 - 1) * scale
 }
 
-#[cfg(test)]
+/// True when the character can be drawn.
 pub fn has(c: u8) -> bool {
     c == b' ' || glyph(c) != [0; 5]
 }

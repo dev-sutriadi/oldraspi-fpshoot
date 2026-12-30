@@ -83,6 +83,8 @@ fn scale_for(window: (u16, u16), width: usize, height: usize) -> usize {
 impl Screen {
     pub fn open(
         title: &str,
+        class: &str,
+        icon: &[u32],
         width: usize,
         height: usize,
         fullscreen: bool,
@@ -208,14 +210,14 @@ impl Screen {
             win,
             AtomEnum::WM_CLASS,
             AtomEnum::STRING,
-            b"rarena\0Rarena\0",
+            class.as_bytes(),
         )?;
         conn.change_property32(
             PropMode::REPLACE,
             win,
             net_wm_icon,
             AtomEnum::CARDINAL,
-            &crate::ruztpi::net_wm_icon(),
+            icon,
         )?;
         let mut hints = WmSizeHints::new();
         hints.min_size = Some((width as i32, height as i32));
@@ -490,4 +492,21 @@ impl Screen {
         self.redraw = false;
         Ok(())
     }
+}
+
+/// The 16x16 and 32x32 icon in the layout of `_NET_WM_ICON`: width, height,
+/// ARGB pixels. The files are embedded, so no image library is needed.
+pub fn net_wm_icon(small: &[u8], large: &[u8]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(2 + 16 * 16 + 2 + 32 * 32);
+    for (size, bytes) in [(16, small), (32, large)] {
+        out.extend([size, size]);
+        out.extend(
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b)),
+        );
+    }
+    out
 }

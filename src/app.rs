@@ -1,8 +1,6 @@
 //! Screens and the main loop.
 
 use crate::game::{Game, Input, Mission, MISSIONS};
-use crate::hunt::{self, Hunt};
-use crate::hunt_view;
 use crate::render::{self, Action, Art, Button, Canvas, Report, H, W};
 use crate::save::Save;
 use crate::text::Lang;
@@ -23,10 +21,6 @@ enum State {
 struct App {
     state: State,
     game: Game,
-    /// Set while the hunting game is being played instead of a mission.
-    hunt: Option<Hunt>,
-    /// The menu shows the hunting places.
-    hunting: bool,
     save: Save,
     lang: Lang,
     buttons: Vec<Button>,
@@ -50,37 +44,21 @@ impl App {
         self.buttons.clear();
     }
 
-    fn brief_hunt(&mut self, stage: usize) {
-        self.hunt = Some(Hunt::new(stage, seed()));
-        self.go(State::Briefing, 0);
-    }
-
     fn brief(&mut self, mission: usize) {
-        self.hunt = None;
         self.game = Game::new(Mission::ALL[mission], seed());
         self.go(State::Briefing, 0);
     }
 
     fn act(&mut self, action: Action) {
         let mission = self.game.mission.index();
-        let stage = self.hunt.as_ref().map(|h| h.stage);
         match action {
             Action::Mission(i) => self.brief(i),
             Action::Start | Action::Resume => self.go(State::Playing, 0),
             Action::Retry => {
-                match stage {
-                    Some(stage) => self.hunt = Some(Hunt::new(stage, seed())),
-                    None => self.game = Game::new(self.game.mission, seed()),
-                }
+                self.game = Game::new(self.game.mission, seed());
                 self.go(State::Playing, 0);
             }
-            Action::Menu => self.go(State::Menu, stage.unwrap_or(mission)),
-            Action::Place(i) => self.brief_hunt(i),
-            Action::Tab => {
-                self.hunting = !self.hunting;
-                // Keep the switch selected.
-                self.go(State::Menu, MISSIONS + 4);
-            }
+            Action::Menu => self.go(State::Menu, mission),
             Action::Softer | Action::Sharper => {
                 let s = self.save.sensitivity;
                 self.save.sensitivity = if action == Action::Softer {
@@ -139,12 +117,7 @@ impl App {
                 k if matches!(self.state, State::Menu)
                     && ('1' as u32..='5' as u32).contains(&k) =>
                 {
-                    let i = (k - '1' as u32) as usize;
-                    return if self.hunting {
-                        self.brief_hunt(i)
-                    } else {
-                        self.brief(i)
-                    };
+                    return self.brief((k - '1' as u32) as usize);
                 }
                 _ => {}
             }
@@ -154,24 +127,6 @@ impl App {
     fn play(&mut self, events: &Events, screen: &Screen, dt: f32) {
         if events.lost_focus || events.keys.contains(&x11::ESCAPE) {
             return self.go(State::Paused, 0);
-        }
-        if let Some(hunt) = &mut self.hunt {
-            let input = hunt::Input {
-                dx: events.dx as f32,
-                dy: events.dy as f32,
-                click: events.click.is_some(),
-                reload: events.keys.contains(&('r' as u32)),
-            };
-            hunt.step(&input, dt, self.save.sensitivity);
-            if hunt.over {
-                let outcome = hunt.outcome();
-                let record = self
-                    .save
-                    .record_hunt(hunt.stage, outcome.score, outcome.stars);
-                self.save.store();
-                self.go(State::Results(Report { outcome, record }), 0);
-            }
-            return;
         }
         let mut input = Input {
             forward: screen.down(&['w' as u32, x11::UP]),
@@ -207,41 +162,38 @@ impl App {
     fn draw(&mut self, canvas: &mut Canvas, art: &Art) {
         let lang = self.lang;
         if !matches!(self.state, State::Menu) {
-            match &self.hunt {
-                Some(hunt) => {
-                    hunt_view::scene(canvas, hunt, lang);
-                    hunt_view::hud(canvas, hunt, lang);
-                }
-                None => {
-                    render::world(canvas, art, &self.game, self.step);
-                    render::hud(canvas, art, &self.game, lang);
-                }
-            }
+            render::world(canvas, art, &self.game, self.step);
+            render::hud(canvas, art, &self.game, lang);
         }
-        let selected = self.selected;
-        self.buttons = match (&self.state, &self.hunt) {
-            (State::Menu, _) => render::menu(canvas, lang, selected, &self.save, self.hunting),
-            (State::Briefing, Some(hunt)) => hunt_view::briefing(canvas, lang, hunt, selected),
-            (State::Briefing, None) => {
-                render::briefing(canvas, lang, self.game.mission.index(), selected)
+        self.buttons = match &self.state {
+            State::Menu => render::menu(canvas, lang, self.selected, &self.save),
+            State::Briefing => {
+                render::briefing(canvas, lang, self.game.mission.index(), self.selected)
             }
-            (State::Playing, _) => Vec::new(),
-            (State::Paused, _) => render::pause(canvas, lang, selected, self.save.sensitivity),
-            (State::Results(r), Some(hunt)) => hunt_view::results(canvas, lang, hunt, r, selected),
-            (State::Results(r), None) => render::results(canvas, lang, &self.game, r, selected),
+            State::Playing => Vec::new(),
+            State::Paused => render::pause(canvas, lang, self.selected, self.save.sensitivity),
+            State::Results(r) => render::results(canvas, lang, &self.game, r, self.selected),
         };
     }
 }
 
 pub fn run(fullscreen: bool) -> Result<(), Box<dyn Error>> {
-    let mut screen = Screen::open("Ruztpi Arena", W, H, fullscreen)?;
+    let mut screen = Screen::open(
+        "Ruztpi Arena",
+        "rarena\0Rarena\0",
+        &x11::net_wm_icon(
+            include_bytes!("../assets/icon-16.argb"),
+            include_bytes!("../assets/icon-32.argb"),
+        ),
+        W,
+        H,
+        fullscreen,
+    )?;
     let art = Art::new();
     let mut canvas = Canvas::new();
     let mut app = App {
         state: State::Menu,
         game: Game::new(Mission::Aim, seed()),
-        hunt: None,
-        hunting: false,
         save: Save::load(),
         lang: Lang::from_env(),
         buttons: Vec::new(),
@@ -305,20 +257,4 @@ pub fn bench() {
         let ms = start.elapsed().as_secs_f32() * 1000.0 / 200.0;
         println!("step {step}: {ms:.2} ms per frame");
     }
-    let mut hunt = Hunt::new(0, 1);
-    let start = Instant::now();
-    for _ in 0..200 {
-        hunt.step(
-            &hunt::Input {
-                dx: 4.0,
-                ..Default::default()
-            },
-            0.033,
-            8,
-        );
-        hunt_view::scene(&mut canvas, &hunt, Lang::Id);
-        hunt_view::hud(&mut canvas, &hunt, Lang::Id);
-    }
-    let ms = start.elapsed().as_secs_f32() * 1000.0 / 200.0;
-    println!("hunt: {ms:.2} ms per frame");
 }

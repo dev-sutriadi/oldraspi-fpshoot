@@ -1,9 +1,12 @@
 //! The hunting game: venomous animals peek out from cover and are worth points,
 //! protected ones must be left alone. No X11 here, so it can be tested.
 
-use crate::game::{Outcome, VIEW_H, VIEW_W};
 use crate::hunt_art;
-use crate::sprites::Picture;
+use ruztpi_common::picture::Picture;
+
+/// The view in frame pixels; the HUD sits below it.
+pub const VIEW_W: i32 = 320;
+pub const VIEW_H: i32 = 208;
 
 pub const STAGES: usize = 5;
 /// The arena is wider than the view; the mouse looks around in it.
@@ -145,6 +148,14 @@ pub struct Note {
     pub x: f32,
     pub y: f32,
     pub age: f32,
+}
+
+pub struct Outcome {
+    pub won: bool,
+    pub score: u32,
+    pub stars: u8,
+    /// Which advice to give: 0 protected, 1 accuracy, 2 speed, 3 praise.
+    pub advice: usize,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -385,7 +396,7 @@ impl Hunt {
             0
         };
         let advice = match () {
-            _ if stars == 3 => 4,
+            _ if stars == 3 => 3,
             _ if s.protected > 1 => 0,
             _ if s.accuracy() < 70 => 1,
             _ => 2,

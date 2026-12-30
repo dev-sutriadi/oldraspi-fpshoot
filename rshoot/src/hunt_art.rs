@@ -2,7 +2,7 @@
 //! animals hide behind. All original art, painted once from shaded shapes.
 
 use crate::hunt::{Animal, Spot, STAGES, WORLD_W};
-use crate::sprites::{shade, Picture, CLEAR};
+use ruztpi_common::picture::{shade, Picture, CLEAR};
 
 const WHITE: u32 = 0xf4f0e4;
 const BLACK: u32 = 0x17141a;

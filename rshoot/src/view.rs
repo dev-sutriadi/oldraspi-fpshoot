@@ -1,18 +1,117 @@
 //! Draws the hunting game: the scene, the aim circle and its screens.
 
-use crate::game::{VIEW_H, VIEW_W};
-use crate::hunt::{Animal, Hunt, CLIP, PENALTY, PLACES, ROUND, WORLD_W};
-use crate::render::{clock, dim, row_of, Action, Button, Canvas, Report, H, W};
-use crate::sprites::{Picture, CLEAR};
-use crate::text::Lang;
+use crate::hunt::{
+    Animal, Hunt, Outcome, CLIP, PENALTY, PLACES, ROUND, STAGES, VIEW_H, VIEW_W, WORLD_W,
+};
+use crate::save::Save;
+use ruztpi_common::canvas::{
+    button, clock, dim, row_of, Canvas, GREEN, GREY, H, INK, PANEL, RED, W, WHITE, YELLOW,
+};
+use ruztpi_common::font;
+use ruztpi_common::lang::Lang;
+use ruztpi_common::picture::{Picture, CLEAR};
 
-const WHITE: u32 = 0xf4f4f4;
-const INK: u32 = 0x10131c;
-const GREY: u32 = 0x9aa0ae;
-const YELLOW: u32 = 0xffd23f;
-const RED: u32 = 0xe2483d;
-const GREEN: u32 = 0x47c266;
-const PANEL: u32 = 0x1c2233;
+/// What a button of a menu screen does.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Action {
+    Place(usize),
+    Start,
+    Resume,
+    Retry,
+    Menu,
+    Softer,
+    Sharper,
+    Language,
+    Quit,
+}
+
+pub type Button = ruztpi_common::canvas::Button<Action>;
+
+pub struct Report {
+    pub outcome: Outcome,
+    pub record: bool,
+}
+
+pub fn menu(c: &mut Canvas, lang: Lang, selected: usize, save: &Save) -> Vec<Button> {
+    c.px.fill(INK);
+    c.centered(8, 3, YELLOW, "RUZTPI SHOOT");
+    c.centered(
+        34,
+        1,
+        GREY,
+        lang.pick("BERBURU HEWAN BERBISA", "VENOMOUS ANIMAL HUNT"),
+    );
+    let mut buttons = Vec::new();
+    for (i, place) in PLACES.iter().enumerate().take(STAGES) {
+        let b = (10, 46 + i as i32 * 31, 300, 28, Action::Place(i));
+        button(c, b, "", i == selected);
+        let title = format!("{}. {}", i + 1, lang.pick(place.name.0, place.name.1));
+        let names = place.venomous.map(|a| lang.pick(a.name().0, a.name().1));
+        c.text(18, b.1 + 5, 1, WHITE, &title);
+        c.text(18, b.1 + 17, 1, GREY, &names.join(", "));
+        for s in 0..3 {
+            c.star(274 + s * 10, b.1 + 5, save.stars[i] > s as u8);
+        }
+        if save.best[i] > 0 {
+            c.right(302, b.1 + 17, 1, GREY, &save.best[i].to_string());
+        }
+        buttons.push(b);
+    }
+    let y = 205;
+    c.text(10, y + 5, 1, GREY, &format!("MOUSE {}", save.sensitivity));
+    let small = [
+        ((68, y, 18, 18, Action::Softer), "-"),
+        ((90, y, 18, 18, Action::Sharper), "+"),
+        (
+            (182, y, 58, 18, Action::Language),
+            lang.pick("ENGLISH", "BAHASA"),
+        ),
+        ((250, y, 60, 18, Action::Quit), lang.pick("KELUAR", "QUIT")),
+    ];
+    for (b, label) in small {
+        button(c, b, label, selected == buttons.len());
+        buttons.push(b);
+    }
+    c.centered(
+        229,
+        1,
+        0x5d657c,
+        lang.pick("F11 LAYAR PENUH  F3 FPS", "F11 FULLSCREEN  F3 FPS"),
+    );
+    buttons
+}
+
+pub fn pause(c: &mut Canvas, lang: Lang, selected: usize, sensitivity: u32) -> Vec<Button> {
+    dim(c);
+    c.centered(60, 3, YELLOW, lang.pick("JEDA", "PAUSED"));
+    let mut buttons = row_of(
+        112,
+        &[
+            (lang.pick("LANJUT", "RESUME"), Action::Resume),
+            (lang.pick("ULANGI", "RETRY"), Action::Retry),
+            ("MENU", Action::Menu),
+        ],
+        selected,
+        c,
+    );
+    c.centered(
+        152,
+        1,
+        GREY,
+        &format!(
+            "{} {sensitivity}",
+            lang.pick("KEPEKAAN MOUSE", "MOUSE SENSITIVITY")
+        ),
+    );
+    for (b, label) in [
+        ((132, 166, 24, 18, Action::Softer), "-"),
+        ((164, 166, 24, 18, Action::Sharper), "+"),
+    ] {
+        button(c, b, label, selected == buttons.len());
+        buttons.push(b);
+    }
+    buttons
+}
 
 /// A picture stretched to a `size` wide square at (left, top), cut at `bottom`.
 fn blit(c: &mut Canvas, p: &Picture, left: i32, top: i32, size: i32, mirror: bool, bottom: i32) {
@@ -84,7 +183,7 @@ pub fn scene(c: &mut Canvas, h: &Hunt, lang: Lang) {
             let kept = lang.pick("DILINDUNGI!", "PROTECTED!");
             (format!("{} {name} {kept}", n.points), RED)
         };
-        let width = crate::font::width(&text, 1);
+        let width = font::width(&text, 1);
         let x = (n.x as i32 - cam - width / 2).clamp(2, (VIEW_W - width - 2).max(2));
         let y = (n.y - 14.0 - n.age * 18.0).max(2.0) as i32;
         c.text(x, y, 1, color, &text);
@@ -165,13 +264,7 @@ fn portraits(c: &mut Canvas, h: &Hunt, lang: Lang, y: i32, animals: &[Animal], c
         c.rect(mid - 24, y, 48, 40, 0xb8c8b0);
         blit(c, &h.pictures[a as usize], mid - 20, y, 40, false, H as i32);
         let name = lang.pick(a.name().0, a.name().1);
-        c.text(
-            mid - crate::font::width(name, 1) / 2,
-            y + 44,
-            1,
-            WHITE,
-            name,
-        );
+        c.text(mid - font::width(name, 1) / 2, y + 44, 1, WHITE, name);
     }
 }
 
@@ -263,7 +356,6 @@ pub fn results(c: &mut Canvas, lang: Lang, h: &Hunt, r: &Report, selected: usize
             "SUDAH TEPAT. SEKARANG COBA LEBIH CEPAT.",
             "GOOD. NOW TRY TO BE FASTER.",
         ),
-        "",
         lang.pick(
             "LUAR BIASA! KEJAR REKOR BARU.",
             "EXCELLENT! GO FOR A NEW RECORD.",
@@ -284,7 +376,6 @@ pub fn results(c: &mut Canvas, lang: Lang, h: &Hunt, r: &Report, selected: usize
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::font;
 
     /// Every screen of every place draws, and the names have glyphs and fit.
     #[test]
@@ -299,6 +390,8 @@ mod tests {
                 scene(&mut c, &h, lang);
                 hud(&mut c, &h, lang);
                 briefing(&mut c, lang, &h, 0);
+                pause(&mut c, lang, 0, 8);
+                assert_eq!(menu(&mut c, lang, 0, &Default::default()).len(), 9);
                 let report = Report {
                     outcome: h.outcome(),
                     record: true,

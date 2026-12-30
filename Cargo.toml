@@ -1,14 +1,17 @@
+[workspace]
+members = ["common", "rshoot"]
+
 [package]
 name = "rarena"
-version = "0.3.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
-description = "Ruztpi Arena: latihan mouse dan keyboard bergaya FPS dan berburu hewan berbisa untuk Raspberry Pi 1 (X11, render CPU)"
+description = "Ruztpi Arena: latihan mouse dan keyboard bergaya FPS untuk Raspberry Pi 1 (X11, render CPU)"
 license = "MIT"
 publish = false
 
 [dependencies]
-x11rb = { version = "0.13", default-features = false, features = ["render"] }
+ruztpi-common = { path = "common" }
 
 [profile.release]
 opt-level = 3
