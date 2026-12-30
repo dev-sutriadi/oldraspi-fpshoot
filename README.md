@@ -16,6 +16,8 @@ Tiap misi memberi 1 sampai 3 bintang, nilai, dan satu saran. Rekor disimpan di `
 **Kendali:** WASD (atau panah), Shift, mouse, klik kiri, R, E, 1, 2, Esc (jeda).
 Kepekaan mouse diatur di menu atau layar jeda. F11 layar penuh, F2 mode hemat, F3 tampilkan FPS, F7 ID/EN.
 
+Repo ini juga memuat [`rshoot`](rshoot/README.md), game berburu hewan berbisa 2D, sebagai program terpisah.
+
 ## Membangun
 
 ```sh

@@ -178,7 +178,17 @@ impl App {
 }
 
 pub fn run(fullscreen: bool) -> Result<(), Box<dyn Error>> {
-    let mut screen = Screen::open("Ruztpi Arena", W, H, fullscreen)?;
+    let mut screen = Screen::open(
+        "Ruztpi Arena",
+        "rarena\0Rarena\0",
+        &x11::net_wm_icon(
+            include_bytes!("../assets/icon-16.argb"),
+            include_bytes!("../assets/icon-32.argb"),
+        ),
+        W,
+        H,
+        fullscreen,
+    )?;
     let art = Art::new();
     let mut canvas = Canvas::new();
     let mut app = App {

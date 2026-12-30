@@ -1,0 +1,11 @@
+[package]
+name = "ruztpi-common"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Window, canvas, font and picture code shared by rarena and rshoot"
+license = "MIT"
+publish = false
+
+[dependencies]
+x11rb = { version = "0.13", default-features = false, features = ["render"] }

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ruztpi Shoot
+Comment=Berburu hewan berbisa
+Comment[en]=Venomous animal hunt
+Exec=rshoot
+Icon=ruztpi-shoot
+Terminal=false
+Categories=Game;

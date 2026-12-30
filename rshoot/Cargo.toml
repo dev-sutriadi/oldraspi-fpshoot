@@ -1,0 +1,11 @@
+[package]
+name = "rshoot"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Ruztpi Shoot: berburu hewan berbisa 2D untuk Raspberry Pi 1 (X11, render CPU)"
+license = "MIT"
+publish = false
+
+[dependencies]
+ruztpi-common = { path = "../common" }

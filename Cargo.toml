@@ -1,3 +1,6 @@
+[workspace]
+members = ["common", "rshoot"]
+
 [package]
 name = "rarena"
 version = "0.2.0"
@@ -8,7 +11,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
-x11rb = { version = "0.13", default-features = false, features = ["render"] }
+ruztpi-common = { path = "common" }
 
 [profile.release]
 opt-level = 3
