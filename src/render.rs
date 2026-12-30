@@ -2,6 +2,7 @@
 
 use crate::font;
 use crate::game::{Game, Kind, Mission, Thing, FOCAL, PLANE, VIEW_H, VIEW_W};
+use crate::hunt::PLACES;
 use crate::sprites::{self, shade, Picture, CLEAR};
 use crate::text::{Lang, BRIEFINGS};
 
@@ -63,7 +64,7 @@ impl Canvas {
         self.text(x - font::width(s, scale), y, scale, c, s);
     }
 
-    fn star(&mut self, x: i32, y: i32, lit: bool) {
+    pub(crate) fn star(&mut self, x: i32, y: i32, lit: bool) {
         const ROWS: [&str; 7] = [
             "...#...", "..###..", "#######", ".#####.", "..###..", ".##.##.", "##...##",
         ];
@@ -409,7 +410,7 @@ fn arrow(c: &mut Canvas, angle: f32) {
     }
 }
 
-fn clock(seconds: f32) -> String {
+pub(crate) fn clock(seconds: f32) -> String {
     let s = seconds as u32;
     format!("{}:{:02}", s / 60, s % 60)
 }
@@ -522,6 +523,9 @@ pub enum Action {
     Sharper,
     Language,
     Quit,
+    /// Switch the menu between the missions and the hunting places.
+    Tab,
+    Place(usize),
 }
 
 pub type Button = (i32, i32, i32, i32, Action);
@@ -532,7 +536,7 @@ pub fn hit(buttons: &[Button], x: i32, y: i32) -> Option<usize> {
         .position(|&(bx, by, w, h, _)| x >= bx && x < bx + w && y >= by && y < by + h)
 }
 
-fn button(c: &mut Canvas, b: Button, label: &str, selected: bool) {
+pub(crate) fn button(c: &mut Canvas, b: Button, label: &str, selected: bool) {
     let (x, y, w, h, _) = b;
     c.rect(x, y, w, h, if selected { YELLOW } else { 0x4a5575 });
     c.rect(
@@ -551,7 +555,12 @@ fn button(c: &mut Canvas, b: Button, label: &str, selected: bool) {
     );
 }
 
-fn row_of(y: i32, labels: &[(&str, Action)], selected: usize, c: &mut Canvas) -> Vec<Button> {
+pub(crate) fn row_of(
+    y: i32,
+    labels: &[(&str, Action)],
+    selected: usize,
+    c: &mut Canvas,
+) -> Vec<Button> {
     let w = 92;
     let left = (W as i32 - labels.len() as i32 * (w + 8) + 8) / 2;
     labels
@@ -565,32 +574,57 @@ fn row_of(y: i32, labels: &[(&str, Action)], selected: usize, c: &mut Canvas) ->
         .collect()
 }
 
-pub fn menu(c: &mut Canvas, lang: Lang, selected: usize, save: &crate::save::Save) -> Vec<Button> {
+/// `hunting` shows the places of the hunting game instead of the missions.
+pub fn menu(
+    c: &mut Canvas,
+    lang: Lang,
+    selected: usize,
+    save: &crate::save::Save,
+    hunting: bool,
+) -> Vec<Button> {
     c.px.fill(INK);
     c.centered(8, 3, YELLOW, "RUZTPI ARENA");
     c.centered(
         34,
         1,
         GREY,
-        lang.pick("LATIHAN MOUSE DAN KEYBOARD", "MOUSE AND KEYBOARD PRACTICE"),
+        if hunting {
+            lang.pick("BERBURU HEWAN BERBISA", "VENOMOUS ANIMAL HUNT")
+        } else {
+            lang.pick("LATIHAN MOUSE DAN KEYBOARD", "MOUSE AND KEYBOARD PRACTICE")
+        },
     );
     let mut buttons = Vec::new();
-    for (i, m) in BRIEFINGS.iter().enumerate() {
-        let b = (10, 46 + i as i32 * 31, 300, 28, Action::Mission(i));
+    for i in 0..BRIEFINGS.len() {
+        let action = if hunting {
+            Action::Place(i)
+        } else {
+            Action::Mission(i)
+        };
+        let b = (10, 46 + i as i32 * 31, 300, 28, action);
         button(c, b, "", i == selected);
-        c.text(
-            18,
-            b.1 + 5,
-            1,
-            WHITE,
-            &format!("{}. {}", i + 1, lang.pick(m.name.0, m.name.1)),
-        );
-        c.text(18, b.1 + 17, 1, GREY, lang.pick(m.trains.0, m.trains.1));
+        let (name, about, stars, best) = if hunting {
+            let place = &PLACES[i];
+            let names = place.venomous.map(|a| lang.pick(a.name().0, a.name().1));
+            (
+                place.name,
+                names.join(", "),
+                save.hunt_stars[i],
+                save.hunt_best[i],
+            )
+        } else {
+            let m = &BRIEFINGS[i];
+            let about = lang.pick(m.trains.0, m.trains.1).to_string();
+            (m.name, about, save.stars[i], save.best[i])
+        };
+        let title = format!("{}. {}", i + 1, lang.pick(name.0, name.1));
+        c.text(18, b.1 + 5, 1, WHITE, &title);
+        c.text(18, b.1 + 17, 1, GREY, &about);
         for s in 0..3 {
-            c.star(274 + s * 10, b.1 + 5, save.stars[i] > s as u8);
+            c.star(274 + s * 10, b.1 + 5, stars > s as u8);
         }
-        if save.best[i] > 0 {
-            c.right(302, b.1 + 17, 1, GREY, &save.best[i].to_string());
+        if best > 0 {
+            c.right(302, b.1 + 17, 1, GREY, &best.to_string());
         }
         buttons.push(b);
     }
@@ -609,6 +643,14 @@ pub fn menu(c: &mut Canvas, lang: Lang, selected: usize, save: &crate::save::Sav
         button(c, b, label, selected == buttons.len());
         buttons.push(b);
     }
+    let other = (112, y, 66, 18, Action::Tab);
+    let label = if hunting {
+        lang.pick("LATIHAN", "PRACTICE")
+    } else {
+        lang.pick("BERBURU", "HUNT")
+    };
+    button(c, other, label, selected == buttons.len());
+    buttons.push(other);
     c.centered(
         229,
         1,
@@ -621,7 +663,7 @@ pub fn menu(c: &mut Canvas, lang: Lang, selected: usize, save: &crate::save::Sav
     buttons
 }
 
-fn dim(c: &mut Canvas) {
+pub(crate) fn dim(c: &mut Canvas) {
     for p in &mut c.px {
         *p = (*p >> 2) & 0x3f3f3f;
     }
@@ -805,7 +847,10 @@ mod tests {
                 briefing(&mut c, lang, m.index(), 0);
             }
             pause(&mut c, lang, 0, 8);
-            assert_eq!(menu(&mut c, lang, 0, &Default::default()).len(), 9);
+            for hunting in [false, true] {
+                let save = Default::default();
+                assert_eq!(menu(&mut c, lang, 0, &save, hunting).len(), 10);
+            }
         }
     }
 }

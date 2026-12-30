@@ -1,8 +1,12 @@
-//! Ruztpi Arena: a small first-person shooter that trains mouse and keyboard.
+//! Ruztpi Arena: a small first-person shooter that trains mouse and keyboard,
+//! and a 2D hunt for venomous animals.
 
 mod app;
 mod font;
 mod game;
+mod hunt;
+mod hunt_art;
+mod hunt_view;
 mod maps;
 mod render;
 mod ruztpi;

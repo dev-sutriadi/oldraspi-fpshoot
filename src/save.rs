@@ -1,12 +1,16 @@
 //! Records and settings in `~/.local/share/rarena/save.txt`.
 
 use crate::game::MISSIONS;
+use crate::hunt::STAGES;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Save {
     pub best: [u32; MISSIONS],
     pub stars: [u8; MISSIONS],
+    /// The same for the places of the hunting game.
+    pub hunt_best: [u32; STAGES],
+    pub hunt_stars: [u8; STAGES],
     /// Mouse sensitivity, 1 to 20.
     pub sensitivity: u32,
 }
@@ -16,9 +20,20 @@ impl Default for Save {
         Self {
             best: [0; MISSIONS],
             stars: [0; MISSIONS],
+            hunt_best: [0; STAGES],
+            hunt_stars: [0; STAGES],
             sensitivity: 8,
         }
     }
+}
+
+fn keep_best(best: &mut u32, most: &mut u8, score: u32, stars: u8) -> bool {
+    *most = (*most).max(stars);
+    let new = score > *best;
+    if new {
+        *best = score;
+    }
+    new
 }
 
 impl Save {
@@ -34,6 +49,10 @@ impl Save {
                     save.best[*i as usize] = *best;
                     save.stars[*i as usize] = (*stars).min(3) as u8;
                 }
+                ("hunt", [i, best, stars]) if (*i as usize) < STAGES => {
+                    save.hunt_best[*i as usize] = *best;
+                    save.hunt_stars[*i as usize] = (*stars).min(3) as u8;
+                }
                 _ => {}
             }
         }
@@ -45,17 +64,29 @@ impl Save {
         for i in 0..MISSIONS {
             out += &format!("mission {i} {} {}\n", self.best[i], self.stars[i]);
         }
+        for i in 0..STAGES {
+            out += &format!("hunt {i} {} {}\n", self.hunt_best[i], self.hunt_stars[i]);
+        }
         out
     }
 
     /// Keeps the best result; true when the score is a new record.
     pub fn record(&mut self, mission: usize, score: u32, stars: u8) -> bool {
-        self.stars[mission] = self.stars[mission].max(stars);
-        let new = score > self.best[mission];
-        if new {
-            self.best[mission] = score;
-        }
-        new
+        keep_best(
+            &mut self.best[mission],
+            &mut self.stars[mission],
+            score,
+            stars,
+        )
+    }
+
+    pub fn record_hunt(&mut self, stage: usize, score: u32, stars: u8) -> bool {
+        keep_best(
+            &mut self.hunt_best[stage],
+            &mut self.hunt_stars[stage],
+            score,
+            stars,
+        )
     }
 
     fn path() -> Option<PathBuf> {
@@ -94,6 +125,7 @@ mod tests {
         let mut s = Save::default();
         assert!(s.record(2, 900, 2));
         assert!(!s.record(2, 100, 1));
+        assert!(s.record_hunt(4, 1200, 1));
         s.sensitivity = 13;
         assert_eq!(Save::parse(&s.format()), s);
         assert_eq!((s.best[2], s.stars[2]), (900, 2));
