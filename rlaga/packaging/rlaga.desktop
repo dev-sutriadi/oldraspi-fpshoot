@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ruztpi Laga
+Comment=Pertarungan satu lawan satu
+Comment[en]=One on one fighting
+Exec=rlaga
+Icon=ruztpi-laga
+Terminal=false
+Categories=Game;

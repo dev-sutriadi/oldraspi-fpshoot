@@ -22,7 +22,7 @@ jobs:
         run: sh armv6/build-armv6-musl.sh --workspace
       - name: Periksa ARMv6 dan jalankan di emulator ARM1176
         run: |
-          for app in rarena rshoot rangkasa; do
+          for app in rarena rshoot rangkasa rlaga; do
             bin=target/arm-unknown-linux-musleabihf/release/$app
             arm-linux-gnueabihf-readelf -A "$bin" | tee attrs
             grep -Eq 'Tag_CPU_arch: v6(KZ|K)?$' attrs
@@ -30,7 +30,7 @@ jobs:
           done
       - name: Siapkan berkas rilis
         run: |
-          mkdir -p dist/rarena dist/rshoot dist/rangkasa
+          mkdir -p dist/rarena dist/rshoot dist/rangkasa dist/rlaga
           out=target/arm-unknown-linux-musleabihf/release
           cp "$out/rarena" dist/rarena/rarena-armv6-musl
           cp packaging/rarena.desktop dist/rarena/
@@ -38,9 +38,11 @@ jobs:
           cp rshoot/packaging/rshoot.desktop dist/rshoot/
           cp "$out/rangkasa" dist/rangkasa/rangkasa-armv6-musl
           cp rangkasa/packaging/rangkasa.desktop dist/rangkasa/
+          cp "$out/rlaga" dist/rlaga/rlaga-armv6-musl
+          cp rlaga/packaging/rlaga.desktop dist/rlaga/
           for d in dist/*; do (cd "$d" && sha256sum * > SHA256SUMS && cat SHA256SUMS); done
       # Satu rilis per versi di tiap Cargo.toml; tag yang sudah terbit tidak diubah.
-      # rarena memakai tag vX.Y.Z; rshoot dan rangkasa memakai NAMA-vX.Y.Z.
+      # rarena memakai tag vX.Y.Z; program lain memakai NAMA-vX.Y.Z.
       - name: Rilis versi baru
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
@@ -57,3 +59,4 @@ jobs:
           release "v$(version Cargo.toml)" dist/rarena
           release "rshoot-v$(version rshoot/Cargo.toml)" dist/rshoot --latest=false
           release "rangkasa-v$(version rangkasa/Cargo.toml)" dist/rangkasa --latest=false
+          release "rlaga-v$(version rlaga/Cargo.toml)" dist/rlaga --latest=false

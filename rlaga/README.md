@@ -1,0 +1,40 @@
+# Ruztpi Laga (`rlaga`)
+
+Game fighting satu lawan satu untuk Raspberry Pi 1 / Zero (ARMv6, Alpine, X11).
+
+- **Perjalanan:** pilih Bara (pria) atau Tirta (wanita) dan kesulitan mudah, sedang, atau sulit,
+  lalu hadapi lima penjaga dan bosnya, Kelam. Kemajuan tersimpan di `~/.local/share/rlaga/save.txt`.
+- **Dua pemain:** berbagi satu kibor, bebas memilih dari delapan petarung.
+
+Menang dua ronde memenangkan pertarungan. Satu ronde 60 detik.
+
+## Kendali
+
+| Aksi | Pemain 1 | Pemain 2 |
+|---|---|---|
+| Gerak, lompat, jongkok | A D, W, S | panah |
+| Pukulan cepat | F | K atau numpad 1 |
+| Pukulan keras | G | L atau numpad 2 |
+| Jurus khas | R | I atau numpad 4 |
+| Serangan elemen | T | O atau numpad 5 |
+
+Tangkis dengan menahan arah menjauhi lawan. Dalam mode perjalanan kedua set tombol bisa dipakai.
+Esc jeda, F11 layar penuh, F3 tampilkan FPS, F7 ID/EN.
+Sebagian kibor murah tidak membaca banyak tombol sekaligus; bila tombol pemain 2 macet, coba numpad.
+
+## Petarung
+
+| Nama | Elemen | Jurus khas | Serangan jarak jauh |
+|---|---|---|---|
+| Bara | api | pukulan naik, menjatuhkan pelompat | bola api, lurus dan kuat |
+| Tirta | air | tendangan putar, kena dua sisi | ombak rendah, mendorong jauh |
+| Bayu | angin | terjang jarak jauh | bilah yang berbalik |
+| Gempa | tanah | hantam bumi, hindari dengan melompat | batu melengkung, menjatuhkan |
+| Kilat | petir | pukulan beruntun | petir tercepat, membuat kaku |
+| Salju | es | sapuan rendah, tangkis sambil jongkok | tombak yang membekukan |
+| Racun | racun | cakar menerkam, meracuni | botol racun |
+| Kelam | bayangan | muncul dari belakang lawan | bola yang mengejar |
+
+Jurus khas dan serangan elemen memakai energi (bilah biru), yang terisi sendiri dan bertambah saat pukulan kena.
+
+Gambar masih sementara dan dilukis oleh `src/art.rs`. `rlaga --bench` mengukur waktu gambar per bingkai.
