@@ -4,6 +4,7 @@ mod ai;
 mod app;
 mod art;
 mod fight;
+mod great;
 mod roster;
 mod save;
 mod sound;

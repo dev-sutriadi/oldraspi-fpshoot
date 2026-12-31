@@ -21,6 +21,15 @@ pub enum Sfx {
     Ko,
     Move,
     Choose,
+    // The great moves, in the order of the elements.
+    GreatFire,
+    GreatWater,
+    GreatWind,
+    GreatEarth,
+    GreatLightning,
+    GreatIce,
+    GreatPoison,
+    GreatShadow,
 }
 
 pub static CLIPS: &[&[u8]] = &[
@@ -41,6 +50,14 @@ pub static CLIPS: &[&[u8]] = &[
     include_bytes!("../assets/sfx/ko.pcm"),
     include_bytes!("../assets/sfx/move.pcm"),
     include_bytes!("../assets/sfx/choose.pcm"),
+    include_bytes!("../assets/sfx/g_fire.pcm"),
+    include_bytes!("../assets/sfx/g_water.pcm"),
+    include_bytes!("../assets/sfx/g_wind.pcm"),
+    include_bytes!("../assets/sfx/g_earth.pcm"),
+    include_bytes!("../assets/sfx/g_lightning.pcm"),
+    include_bytes!("../assets/sfx/g_ice.pcm"),
+    include_bytes!("../assets/sfx/g_poison.pcm"),
+    include_bytes!("../assets/sfx/g_shadow.pcm"),
 ];
 
 impl Sfx {
@@ -54,6 +71,20 @@ impl Sfx {
             Element::Ice => Sfx::Ice,
             Element::Poison => Sfx::Poison,
             Element::Shadow => Sfx::Shadow,
+        }
+    }
+
+    /// The sound of an element's great move.
+    pub fn great(element: Element) -> Self {
+        match element {
+            Element::Fire => Sfx::GreatFire,
+            Element::Water => Sfx::GreatWater,
+            Element::Wind => Sfx::GreatWind,
+            Element::Earth => Sfx::GreatEarth,
+            Element::Lightning => Sfx::GreatLightning,
+            Element::Ice => Sfx::GreatIce,
+            Element::Poison => Sfx::GreatPoison,
+            Element::Shadow => Sfx::GreatShadow,
         }
     }
 
@@ -81,7 +112,7 @@ mod tests {
 
     #[test]
     fn every_name_has_a_clip() {
-        assert_eq!(CLIPS.len(), Sfx::Choose as usize + 1);
+        assert_eq!(CLIPS.len(), Sfx::GreatShadow as usize + 1);
         assert!(CLIPS.iter().all(|c| c.len() > 500 && c.len() % 2 == 0));
     }
 }

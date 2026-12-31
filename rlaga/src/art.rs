@@ -1,6 +1,6 @@
 //! The pictures, written by `assets/convert.py` from the owner's sprite sheets.
 
-use ruztpi_common::canvas::Canvas;
+use ruztpi_common::canvas::{Canvas, H, W};
 use ruztpi_common::picture::{read_indexed, Picture, CLEAR};
 
 /// Places of the poses in a fighter's file.
@@ -30,6 +30,71 @@ pub struct Art {
     /// hit, guard, dust and dizzy stars.
     pub effects: Vec<Picture>,
     pub arenas: Vec<Picture>,
+    /// Four pictures for the great move of each element, in the order of the
+    /// roster.
+    pub great: Vec<Vec<Soft>>,
+}
+
+/// A picture with soft edges: 0xAARRGGBB per pixel.
+pub struct Soft {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u32>,
+}
+
+fn read_great(mut data: &[u8]) -> Vec<Vec<Soft>> {
+    fn take<'a>(data: &mut &'a [u8], n: usize) -> &'a [u8] {
+        let (head, rest) = data.split_at(n);
+        *data = rest;
+        head
+    }
+    let mut moves = Vec::new();
+    while !data.is_empty() {
+        let palette: Vec<u32> = take(&mut data, 1024)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| u32::from_le_bytes(c))
+            .collect();
+        let pictures = (0..4).map(|_| {
+            let size = take(&mut data, 4);
+            let w = usize::from(u16::from_le_bytes([size[0], size[1]]));
+            let h = usize::from(u16::from_le_bytes([size[2], size[3]]));
+            let (index, alpha) = (take(&mut data, w * h), take(&mut data, w * h));
+            let px = index
+                .iter()
+                .zip(alpha)
+                .map(|(&i, &a)| u32::from(a) << 24 | palette[usize::from(i)])
+                .collect();
+            Soft { w, h, px }
+        });
+        moves.push(pictures.collect());
+    }
+    moves
+}
+
+/// Draws a soft picture with its left top corner on (l, t), let through by
+/// `opacity` out of 256, mirrored when it looks left.
+pub fn blend(c: &mut Canvas, p: &Soft, l: i32, t: i32, left: bool, opacity: u32) {
+    for row in 0..p.h {
+        let y = t + row as i32;
+        if !(0..H as i32).contains(&y) {
+            continue;
+        }
+        for col in 0..p.w {
+            let x = l + col as i32;
+            let from = if left { p.w - 1 - col } else { col };
+            let colour = p.px[row * p.w + from];
+            let a = ((colour >> 24) * opacity) >> 8;
+            if a < 8 || !(0..W as i32).contains(&x) {
+                continue;
+            }
+            let under = &mut c.px[y as usize * W + x as usize];
+            // Red and blue are mixed in one go, then green.
+            let mix = |mask: u32| ((colour & mask) * a + (*under & mask) * (255 - a)) >> 8 & mask;
+            *under = mix(0xff00ff) | mix(0x00ff00);
+        }
+    }
 }
 
 pub const HIT: usize = 32;
@@ -61,6 +126,7 @@ impl Art {
             fighters: fighters.into_iter().map(read_indexed).collect(),
             effects: read_indexed(include_bytes!("../assets/effects.bin")),
             arenas: arenas.into_iter().flat_map(read_indexed).collect(),
+            great: read_great(include_bytes!("../assets/great.bin")),
         }
     }
 }
@@ -118,7 +184,6 @@ pub fn centred(c: &mut Canvas, p: &Picture, x: i32, y: i32, left: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ruztpi_common::canvas::{H, W};
 
     #[test]
     fn every_picture_is_there() {
@@ -130,6 +195,11 @@ mod tests {
         assert!(a.fighters.iter().all(|f| f.len() == 17));
         for p in a.fighters.iter().flatten().chain(&a.effects) {
             assert!(p.px.iter().filter(|&&c| c != CLEAR).count() > 80);
+        }
+        assert_eq!(a.great.len(), 8);
+        assert!(a.great.iter().all(|m| m.len() == 4));
+        for p in a.great.iter().flatten() {
+            assert!(p.px.iter().filter(|&&c| c >> 24 > 100).count() > 40);
         }
         for p in &a.arenas {
             assert!(p.w == W && p.h == H && p.px.iter().all(|&c| c != CLEAR));
