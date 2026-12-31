@@ -18,6 +18,7 @@ pub enum Action {
     Versus,
     Keys,
     Language,
+    Sound,
     Quit,
     Hero(usize),
     Level(Level),
@@ -288,6 +289,14 @@ pub fn menu(
         (lang.pick("DUA PEMAIN", "TWO PLAYERS"), Action::Versus),
         (lang.pick("KENDALI", "CONTROLS"), Action::Keys),
         (lang.pick("BAHASA: ID", "LANGUAGE: EN"), Action::Language),
+        (
+            if save.sound {
+                lang.pick("SUARA: YA", "SOUND: ON")
+            } else {
+                lang.pick("SUARA: TIDAK", "SOUND: OFF")
+            },
+            Action::Sound,
+        ),
         (lang.pick("KELUAR", "QUIT"), Action::Quit),
     ]);
     column(c, 100, 72, selected, &items)
@@ -546,8 +555,8 @@ pub fn keys(c: &mut Canvas, art: &Art, lang: Lang, selected: usize) -> Vec<Butto
             "ALONE: BOTH SETS OF KEYS WORK.",
         ),
         lang.pick(
-            "ESC JEDA, F11 LAYAR PENUH, F7 ID/EN",
-            "ESC PAUSE, F11 FULL SCREEN, F7 ID/EN",
+            "ESC JEDA, M SUARA, F11 LAYAR PENUH, F7 ID/EN",
+            "ESC PAUSE, M SOUND, F11 FULL SCREEN, F7 ID/EN",
         ),
     ];
     for (i, line) in notes.iter().enumerate() {

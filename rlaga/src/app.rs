@@ -5,9 +5,11 @@ use crate::art::Art;
 use crate::fight::{Fight, Input, Phase, TICKS};
 use crate::roster::{COUNT, HEROES, STAGES};
 use crate::save::{Journey, Save};
+use crate::sound::{Sfx, CLIPS};
 use crate::view::{self, Action, Button};
 use ruztpi_common::canvas::{self, Canvas, H, W};
 use ruztpi_common::lang::Lang;
+use ruztpi_common::sound::Sound;
 use ruztpi_common::x11::{self, Events, Screen};
 use std::error::Error;
 use std::time::{Duration, Instant};
@@ -112,6 +114,7 @@ struct App {
     arena: usize,
     seed: u32,
     ticks: u32,
+    sound: Sound,
     show_fps: bool,
     quit: bool,
 }
@@ -139,6 +142,7 @@ impl App {
             arena: seed as usize % STAGES,
             seed,
             ticks: 0,
+            sound: Sound::new(CLIPS),
             show_fps: false,
             quit: false,
         }
@@ -216,8 +220,24 @@ impl App {
                     Lang::Id
                 }
             }
+            Action::Sound => {
+                self.save.sound = !self.save.sound;
+                self.save.store();
+                self.sound.set_on(self.save.sound);
+                self.hear(Sfx::Choose);
+            }
             Action::Quit => self.quit = true,
         }
+    }
+
+    fn hear(&self, sfx: Sfx) {
+        self.sound.play(sfx as usize);
+    }
+
+    /// A menu button was pressed.
+    fn choose(&mut self, i: usize) {
+        self.hear(Sfx::Choose);
+        self.act(self.buttons[i].4);
     }
 
     /// The match is decided.
@@ -243,7 +263,7 @@ impl App {
             self.selected = i;
         }
         if let Some(i) = clicked {
-            return self.act(self.buttons[i].4);
+            return self.choose(i);
         }
         for &key in &events.keys {
             let n = self.buttons.len();
@@ -253,10 +273,12 @@ impl App {
             let any = |i: usize| KEYS.iter().any(|k| k[i].contains(&key));
             if any(0) || any(2) {
                 self.selected = (self.selected + n - 1) % n;
+                self.hear(Sfx::Move);
             } else if any(1) || any(3) {
                 self.selected = (self.selected + 1) % n;
+                self.hear(Sfx::Move);
             } else if any(4) || x11::ENTER.contains(&key) || key == ' ' as u32 {
-                return self.act(self.buttons[self.selected.min(n - 1)].4);
+                return self.choose(self.selected.min(n - 1));
             } else if key == x11::ESCAPE {
                 return match self.state {
                     State::Menu => self.quit = true,
@@ -277,6 +299,7 @@ impl App {
             let pressed = std::mem::take(&mut self.pads[p].pressed);
             if pressed[4] {
                 self.locked[p] = !self.locked[p];
+                self.hear(Sfx::Choose);
             }
             if !self.locked[p] {
                 let at = self.at[p];
@@ -290,6 +313,9 @@ impl App {
                 } else {
                     at
                 };
+                if self.at[p] != at {
+                    self.hear(Sfx::Move);
+                }
             }
         }
         if self.locked == [true; 2] {
@@ -314,6 +340,9 @@ impl App {
                 pad.pressed = [false; 8];
             }
             self.fight.step(inputs);
+            for &sfx in &self.fight.sounds {
+                self.hear(sfx);
+            }
             if let Phase::Over(winner) = self.fight.phase {
                 return self.finish(winner);
             }
@@ -355,6 +384,7 @@ pub fn run(fullscreen: bool) -> Result<(), Box<dyn Error>> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |d| d.subsec_nanos() ^ d.as_secs() as u32);
     let mut app = App::new(Save::load(), seed);
+    app.sound.set_on(app.save.sound);
     let mut next = Instant::now();
     let (mut frames, mut since, mut fps) = (0u32, Instant::now(), 0u32);
     while !app.quit {
@@ -375,6 +405,7 @@ pub fn run(fullscreen: bool) -> Result<(), Box<dyn Error>> {
         for &key in &events.keys {
             match key {
                 x11::F3 => app.show_fps = !app.show_fps,
+                k if k == 'm' as u32 => app.act(Action::Sound),
                 x11::F7 => app.act(Action::Language),
                 x11::F11 => screen.toggle_fullscreen()?,
                 _ => {}

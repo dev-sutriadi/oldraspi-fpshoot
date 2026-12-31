@@ -13,11 +13,23 @@ pub struct Journey {
     pub stage: usize,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Save {
     pub journey: Option<Journey>,
     /// Which hero finished which level.
     pub done: [[bool; 3]; HEROES],
+    /// Sound effects on.
+    pub sound: bool,
+}
+
+impl Default for Save {
+    fn default() -> Self {
+        Self {
+            journey: None,
+            done: Default::default(),
+            sound: true,
+        }
+    }
 }
 
 impl Save {
@@ -37,6 +49,7 @@ impl Save {
                         stage,
                     });
                 }
+                ("sound", &[on]) => save.sound = on != 0,
                 ("done", &[hero, level]) if hero < HEROES && level < 3 => {
                     save.done[hero][level] = true;
                 }
@@ -56,6 +69,7 @@ impl Save {
                 out += &format!("done {hero} {level}\n");
             }
         }
+        out += &format!("sound {}\n", u8::from(self.sound));
         out
     }
 
@@ -105,6 +119,7 @@ mod tests {
             ..Default::default()
         };
         save.done[0][2] = true;
+        save.sound = false;
         assert_eq!(Save::parse(&save.text()), save);
         assert_eq!(Save::parse("journey 9 1 1\ndone 0 7\nx\n"), Save::default());
     }

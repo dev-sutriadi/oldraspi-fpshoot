@@ -6,6 +6,7 @@ mod art;
 mod fight;
 mod roster;
 mod save;
+mod sound;
 mod view;
 
 fn main() {

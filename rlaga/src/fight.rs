@@ -1,6 +1,7 @@
 //! The rules of a match. Runs in fixed ticks, 30 a second.
 
 use crate::roster::{Element, Kind, Special, ROSTER};
+use crate::sound::Sfx;
 
 pub const TICKS: u32 = 30;
 pub const LEFT: f32 = 28.0;
@@ -675,6 +676,8 @@ pub struct Fight {
     pub f: [Fighter; 2],
     pub shots: Vec<Shot>,
     pub effects: Vec<Effect>,
+    /// What is to be heard of the last tick.
+    pub sounds: Vec<Sfx>,
     pub phase: Phase,
     pub round: u32,
     pub left: u32,
@@ -688,6 +691,7 @@ impl Fight {
             f: [Fighter::new(kinds[0], 0), Fighter::new(kinds[1], 1)],
             shots: Vec::new(),
             effects: Vec::new(),
+            sounds: Vec::new(),
             phase: Phase::Intro(INTRO),
             round: 1,
             left: ROUND,
@@ -715,12 +719,16 @@ impl Fight {
 
     pub fn step(&mut self, inputs: [Input; 2]) {
         self.ticks += 1;
+        self.sounds.clear();
         for e in &mut self.effects {
             e.t += 1;
         }
         self.effects.retain(|e| e.t < 8);
         match self.phase {
-            Phase::Intro(0) => self.phase = Phase::Fight,
+            Phase::Intro(0) => {
+                self.phase = Phase::Fight;
+                self.sounds.push(Sfx::Gong);
+            }
             Phase::Intro(n) => self.phase = Phase::Intro(n - 1),
             Phase::Fight => {
                 self.left -= 1;
@@ -757,6 +765,9 @@ impl Fight {
         if let Some(w) = winner {
             self.f[w].wins += 1;
         }
+        // The last blow, or the gong when time ran out.
+        let out = a <= 0.0 || b <= 0.0;
+        self.sounds.push(if out { Sfx::Ko } else { Sfx::Gong });
         self.shots.clear();
         self.phase = Phase::Outro(winner, OUTRO);
     }
@@ -778,9 +789,13 @@ impl Fight {
         let at = [self.f[0].x, self.f[1].x];
         for i in 0..2 {
             let was_up = self.f[i].y > 0.0;
+            let was = self.f[i].act;
             self.f[i].advance(inputs[i], at[1 - i]);
             if was_up && self.f[i].y <= 0.0 {
                 self.effect(Spark::Dust, self.f[i].x, 6.0, false);
+            }
+            if was == Act::Fall && self.f[i].act == Act::Down {
+                self.sounds.push(Sfx::Fall);
             }
             self.moves(i);
         }
@@ -802,6 +817,13 @@ impl Fight {
                 self.f[i].landed += 1;
                 self.f[i].energy = (self.f[i].energy + 6.0).min(ENERGY);
                 let guarded = self.f[1 - i].take(hit, from);
+                self.sounds.push(if guarded {
+                    Sfx::Guard
+                } else if hit.damage < 7.0 {
+                    Sfx::Jab
+                } else {
+                    Sfx::Heavy
+                });
                 self.effect(
                     if guarded { Spark::Guard } else { Spark::Hit },
                     x,
@@ -816,12 +838,24 @@ impl Fight {
     /// What a move does besides hitting.
     fn moves(&mut self, i: usize) {
         let f = &self.f[i];
+        // The start of a blow is heard whether it lands or not.
+        if f.frozen == 0 && f.t == 1 {
+            match (f.act, f.kind().special) {
+                (Act::Special, Special::Vanish) => self.sounds.push(Sfx::Shadow),
+                (Act::Jab | Act::Heavy | Act::Special, _) => self.sounds.push(Sfx::Swing),
+                _ => {}
+            }
+        }
         if f.frozen > 0 || f.t != f.frames().0 {
             return;
         }
         match f.act {
-            Act::Shoot => self.shots.push(Shot::of(f, i)),
+            Act::Shoot => {
+                self.sounds.push(Sfx::launch(f.kind().element));
+                self.shots.push(Shot::of(f, i));
+            }
             Act::Special if f.kind().special == Special::Quake => {
+                self.sounds.push(Sfx::Earth);
                 for d in [-70.0, -35.0, 35.0, 70.0] {
                     self.effect(Spark::Dust, self.f[i].x + d, 8.0, d < 0.0);
                 }
@@ -875,6 +909,7 @@ impl Fight {
             if s.spent {
                 // A flask or boulder breaks on the floor.
                 if s.y < 6.0 {
+                    self.sounds.push(Sfx::impact(s.element));
                     sparks.push((Spark::Burst(s.element), s.x, 12.0, s.vx < 0.0));
                 }
                 continue;
@@ -886,6 +921,11 @@ impl Fight {
                 hit.damage *= self.f[s.owner].power;
                 self.f[s.owner].energy = (self.f[s.owner].energy + 4.0).min(ENERGY);
                 let guarded = self.f[target].take(hit, from);
+                self.sounds.push(if guarded {
+                    Sfx::Guard
+                } else {
+                    Sfx::impact(s.element)
+                });
                 if guarded {
                     sparks.push((Spark::Guard, s.x, s.y, from < 0.0));
                 }
@@ -979,6 +1019,22 @@ mod tests {
                 assert_eq!(g.f[0].hp, g.f[0].max);
             }
         }
+    }
+
+    #[test]
+    fn blows_are_heard() {
+        let mut g = ready(0, 3, 36.0);
+        let mut heard = Vec::new();
+        for t in 0..60 {
+            let shot = Input {
+                shot: t == 20,
+                ..IDLE
+            };
+            let first = if t == 0 { JAB } else { shot };
+            g.step([first, IDLE]);
+            heard.extend(g.sounds.iter().copied());
+        }
+        assert_eq!(heard, [Sfx::Swing, Sfx::Jab, Sfx::Fire, Sfx::Heavy]);
     }
 
     #[test]
