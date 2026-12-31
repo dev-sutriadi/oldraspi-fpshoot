@@ -113,7 +113,7 @@ impl App {
         }
     }
 
-    fn play(&mut self, events: &Events, dt: f32) {
+    fn play(&mut self, events: &Events, lock: bool, dt: f32) {
         let touched = |(x, y, w, h): (i32, i32, i32, i32)| {
             events
                 .click
@@ -127,7 +127,11 @@ impl App {
         let input = Input {
             pointer: inside(events.at),
             click: events.click.filter(|&(_, y)| y < VIEW_H).map(inside),
-            reload: events.keys.contains(&('r' as u32)) || touched(view::AMMO_AREA),
+            held: events.held,
+            reload: events.right_click
+                || events.keys.contains(&('r' as u32))
+                || touched(view::AMMO_AREA),
+            lock,
         };
         self.hunt.step(&input, dt);
         if self.hunt.over {
@@ -192,7 +196,7 @@ pub fn run(fullscreen: bool) -> Result<(), Box<dyn Error>> {
             }
         }
         if matches!(app.state, State::Playing) {
-            app.play(&events, dt);
+            app.play(&events, screen.down(&x11::SHIFT), dt);
         } else {
             app.navigate(&events);
         }

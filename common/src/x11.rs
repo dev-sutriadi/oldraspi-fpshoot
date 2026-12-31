@@ -38,6 +38,8 @@ pub struct Events {
     /// Pointer position when it moved, in frame coordinates.
     pub pointer: Option<(i32, i32)>,
     pub held: bool,
+    /// Right button pressed.
+    pub right_click: bool,
     /// Mouse movement while grabbed.
     pub dx: i32,
     pub dy: i32,
@@ -476,6 +478,10 @@ impl Screen {
                 Event::ButtonPress(e) if e.detail == 1 => {
                     self.focused = true;
                     out.click = Some(self.to_frame(e.event_x, e.event_y));
+                }
+                Event::ButtonPress(e) if e.detail == 3 => {
+                    self.focused = true;
+                    out.right_click = true;
                 }
                 Event::MotionNotify(e) if !self.grabbed => {
                     out.pointer = Some(self.to_frame(e.event_x, e.event_y))
