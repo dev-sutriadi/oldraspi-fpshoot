@@ -213,7 +213,7 @@ impl App {
     fn draw(&mut self, canvas: &mut Canvas, art: &Art) {
         let (lang, selected) = (self.lang, self.selected);
         match self.state {
-            State::Menu | State::Hangar => view::sky(canvas, self.sector, self.time),
+            State::Menu | State::Hangar => view::sky(canvas, art, self.sector, self.time),
             _ => view::scene(canvas, &self.game, art, lang),
         }
         self.buttons = match self.state {

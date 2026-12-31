@@ -1,6 +1,6 @@
 //! Drawing: the sky, the round, the menus and the hangar.
 
-use crate::art::{blit, Art};
+use crate::art::{blit, blit_sized, scroll, Art};
 use crate::game::{Drop, Game, Kind, BOTTOM, TOP};
 use crate::save::Save;
 use crate::shop::{Item, TABS, TAB_NAMES};
@@ -40,33 +40,15 @@ pub fn look(sector: u32) -> usize {
     (sector as usize - 1) % SECTORS.len()
 }
 
-/// A scrolling sky: three layers of stars and a planet far away.
-pub fn sky(c: &mut Canvas, sector: u32, time: f32) {
-    let (back, planet, haze) = [
-        (0x070a1c, 0x1d3a6e, 0x0b1230),
-        (0x061418, 0x2d5f6e, 0x0a2129),
-        (0x170d07, 0x6e4322, 0x24150b),
-        (0x12071a, 0x4c2466, 0x1d0c2b),
-        (0x170509, 0x641c24, 0x26090f),
-    ][look(sector)];
-    c.px.fill(back);
-    for i in 0..7u32 {
-        let x = ((i * 97) as f32 - time * 4.0).rem_euclid(420.0) as i32 - 50;
-        c.disc(x, 30 + (i * 71 % 190) as i32, 18 + (i % 3) as i32 * 7, haze);
-    }
-    let x = (300.0 - time * 2.0).rem_euclid(440.0) as i32 - 60;
-    c.disc(x, 178, 30, planet);
-    c.disc(x + 7, 184, 24, haze);
-    for (layer, (speed, colour)) in [(12.0, 0x4a5575), (30.0, 0x9aa0ae), (70.0, 0xf4f4f4)]
-        .into_iter()
-        .enumerate()
-    {
-        for i in 0..34 - layer as u32 * 9 {
-            let n = (i * 2654435761u32).wrapping_add(layer as u32 * 977);
-            let x = ((n % 320) as f32 - time * speed).rem_euclid(320.0) as i32;
-            let y = (n / 320 % H as u32) as i32;
-            c.rect(x, y, 1 + layer as i32 / 2, 1, colour);
-        }
+/// The sector's sky drifting past, with a few near stars for speed.
+pub fn sky(c: &mut Canvas, art: &Art, sector: u32, time: f32) {
+    scroll(c, &art.skies[look(sector)], (time * 18.0) as usize);
+    for i in 0..14u32 {
+        let n = i.wrapping_mul(2654435761);
+        let speed = 60.0 + (i % 3) as f32 * 30.0;
+        let x = ((n % 320) as f32 - time * speed).rem_euclid(320.0) as i32;
+        let y = (n / 320 % H as u32) as i32;
+        c.rect(x, y, 1 + (i % 3) as i32, 1, 0x8890b0);
     }
 }
 
@@ -78,34 +60,37 @@ fn bar(c: &mut Canvas, x: i32, label: &str, value: f32, most: f32, colour: u32) 
     c.rect(left + 1, 4, full.clamp(0, 40), 5, colour);
 }
 
-fn coin(c: &mut Canvas, x: i32, y: i32, age: f32) {
-    let half = [3, 2, 1, 2][(age * 8.0) as usize % 4];
-    c.rect(x - half, y - 2, half * 2 + 1, 5, 0xc58a12);
-    c.rect(x - half + 1, y - 3, (half * 2 - 1).max(1), 7, YELLOW);
+fn coin(c: &mut Canvas, art: &Art, x: i32, y: i32, age: f32) {
+    let frame = &art.coins[(age * 8.0) as usize % 4];
+    blit(c, frame, x as f32, y as f32, false);
 }
 
 pub fn scene(c: &mut Canvas, g: &Game, art: &Art, lang: Lang) {
-    sky(c, g.sector, g.time);
+    sky(c, art, g.sector, g.time);
     for p in &g.pickups {
-        let (x, y) = (p.x as i32, p.y as i32);
-        let (colour, sign) = match p.drop {
+        let item = match p.drop {
             Drop::Coin => {
-                coin(c, x, y, p.age);
+                coin(c, art, p.x as i32, p.y as i32, p.age);
                 continue;
             }
-            Drop::Repair => (GREEN, "+"),
-            Drop::Bomb => (RED, "*"),
-            Drop::Shield => (0x2fb6d6, "O"),
+            Drop::Repair => &art.items[0],
+            Drop::Bomb => &art.items[1],
+            Drop::Shield => &art.items[2],
         };
-        c.disc(x, y, 6, colour);
-        c.text(x - 2, y - 3, 1, WHITE, sign);
+        blit(c, item, p.x, p.y, false);
     }
     for e in &g.enemies {
-        let frame = (e.age * 7.0) as usize % 4;
         let white = e.flash > 0.0;
         if e.kind == Kind::Boss {
             blit(c, &art.bosses[look(g.sector)], e.x, e.y, white);
         } else {
+            // The gun platform only animates when it shoots.
+            let frame = match e.kind {
+                Kind::Gunner if e.fired < 0.3 => 1 + (e.fired * 10.0) as usize,
+                Kind::Gunner => 0,
+                Kind::Rock => (e.age * 3.0) as usize % 4,
+                _ => (e.age * 7.0) as usize % 4,
+            };
             blit(
                 c,
                 &art.enemies[e.kind as usize * 4 + frame],
@@ -118,30 +103,33 @@ pub fn scene(c: &mut Canvas, g: &Game, art: &Art, lang: Lang) {
             c.rect(e.x as i32 - 5, (e.y + e.r) as i32 + 1, 10, 1, 0x8fe3ff);
         }
     }
-    let tail = [WHITE, 0xfff6c0, 0xff9a2e, 0x8fe3ff][g.loadout.ammo];
     for s in &g.shots {
         let (x, y) = (s.x as i32, s.y as i32);
         if s.missile {
-            c.rect(x - 4, y - 1, 7, 3, GREY);
-            c.rect(x + 3, y, 2, 1, RED);
-            c.rect(x - 7, y, 3, 1, 0xff9a2e);
+            blit(
+                c,
+                &art.missiles[(g.time * 12.0) as usize % 4],
+                s.x,
+                s.y,
+                false,
+            );
         } else if s.laser {
-            c.rect(x - 9, y - 1, 18, 3, 0xe2483d);
-            c.rect(x - 8, y, 17, 1, tail);
+            let edge = [0xe2483d, 0xf4f4f4, 0xff9a2e, 0x3fc8ff][g.loadout.ammo];
+            c.rect(x - 9, y - 1, 18, 3, edge);
+            c.rect(x - 8, y, 17, 1, 0xfff6c0);
         } else {
-            c.rect(x - 3, y - 1, 6, 2, YELLOW);
-            c.rect(x + 1, y - 1, 3, 2, tail);
+            blit(c, &art.bolts[g.loadout.ammo], s.x, s.y, false);
         }
     }
     for o in &g.orbs {
-        let (x, y) = (o.x as i32, o.y as i32);
-        c.disc(x, y, 3, 0xff4fa0);
-        c.rect(x - 1, y - 1, 2, 2, WHITE);
+        // The three larger frames pulse.
+        let frame = 1 + [0, 1, 2, 1][(g.time * 10.0) as usize % 4];
+        blit(c, &art.orbs[frame], o.x, o.y, false);
     }
     if g.hull > 0.0 {
         for i in 0..g.loadout.drones {
             let (x, y) = g.drone_at(i);
-            blit(c, &art.drone, x, y, false);
+            blit(c, &art.items[3], x, y, false);
         }
         // Blinks while it cannot be hurt.
         if !g.safe() || ((g.time * 14.0) as u32).is_multiple_of(2) {
@@ -149,7 +137,7 @@ pub fn scene(c: &mut Canvas, g: &Game, art: &Art, lang: Lang) {
                 1
             } else if g.tilt > 0.0 {
                 2
-            } else if ((g.time * 10.0) as u32).is_multiple_of(2) {
+            } else if g.boost {
                 3
             } else {
                 0
@@ -162,8 +150,8 @@ pub fn scene(c: &mut Canvas, g: &Game, art: &Art, lang: Lang) {
                 let a = i as f32 / 24.0 * std::f32::consts::TAU + g.time * 2.0;
                 if (i as f32) < 24.0 * strength {
                     c.dot(
-                        (g.x + a.cos() * 19.0) as i32,
-                        (g.y + a.sin() * 15.0) as i32,
+                        (g.x + a.cos() * 23.0) as i32,
+                        (g.y + a.sin() * 16.0) as i32,
                         0x8fe3ff,
                     );
                 }
@@ -171,21 +159,8 @@ pub fn scene(c: &mut Canvas, g: &Game, art: &Art, lang: Lang) {
         }
     }
     for b in &g.blasts {
-        let t = b.age / 0.4;
-        let (x, y) = (b.x as i32, b.y as i32);
-        c.disc(x, y, (b.r * (1.0 - t) * 0.7) as i32, 0xff9a2e);
-        c.disc(x, y, (b.r * (1.0 - t) * 0.35) as i32, 0xfff6c0);
-        for i in 0..8 {
-            let a = i as f32 * 0.785 + b.r;
-            let d = b.r * (0.4 + t);
-            c.rect(
-                x + (a.cos() * d) as i32,
-                y + (a.sin() * d) as i32,
-                2,
-                2,
-                YELLOW,
-            );
-        }
+        let frame = ((b.age / 0.1) as usize).min(3);
+        blit_sized(c, &art.blasts[frame], b.x, b.y, b.r * 2.4);
     }
 
     // The bar on top.
@@ -209,8 +184,8 @@ pub fn scene(c: &mut Canvas, g: &Game, art: &Art, lang: Lang) {
         );
     }
     c.text(BOMB_AREA.0 + 4, 3, 1, WHITE, &format!("BOM {}", g.bombs));
-    coin(c, 216, 6, 0.0);
-    c.text(222, 3, 1, YELLOW, &g.credits.to_string());
+    coin(c, art, 216, 6, 0.0);
+    c.text(223, 3, 1, YELLOW, &g.credits.to_string());
     c.right(PAUSE_AREA.0 - 4, 3, 1, WHITE, &g.score.to_string());
     c.rect(PAUSE_AREA.0 + 4, 3, 2, 7, WHITE);
     c.rect(PAUSE_AREA.0 + 9, 3, 2, 7, WHITE);
@@ -327,7 +302,7 @@ pub fn hangar(
     let mut out = Vec::new();
     canvas::dim(c);
     c.text(6, 6, 2, YELLOW, "HANGAR");
-    coin(c, 236, 12, 0.0);
+    coin(c, art, 236, 12, 0.0);
     c.text(244, 9, 1, YELLOW, &save.credits.to_string());
     blit(c, &art.ships[save.ship * 4], 130.0, 13.0, false);
     for (i, name) in TAB_NAMES.iter().enumerate() {
