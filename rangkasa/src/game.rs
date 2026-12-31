@@ -1,6 +1,7 @@
 //! One sector: waves of enemies from the right, then a boss.
 
 use crate::shop::Loadout;
+use crate::sound::Sfx;
 
 pub const TOP: f32 = 14.0;
 pub const BOTTOM: f32 = 236.0;
@@ -103,6 +104,8 @@ pub struct Game {
     pub orbs: Vec<Bullet>,
     pub pickups: Vec<Pickup>,
     pub blasts: Vec<Blast>,
+    /// Sounds of this step.
+    pub sounds: Vec<Sfx>,
     /// Waves still to come before the boss.
     pub waves: u32,
     pub warning: f32,
@@ -146,6 +149,7 @@ impl Game {
             orbs: Vec::new(),
             pickups: Vec::new(),
             blasts: Vec::new(),
+            sounds: Vec::new(),
             waves: (9 + sector).min(18),
             warning: 0.0,
             flash: 0.0,
@@ -290,6 +294,7 @@ impl Game {
     }
 
     fn fire(&mut self) {
+        self.sounds.push(Sfx::Shot);
         let (x, y) = (self.x + 14.0, self.y);
         let power = f32::from(self.loadout.power);
         match self.loadout.weapon {
@@ -341,6 +346,7 @@ impl Game {
         if self.safe > 0.0 || self.ending > 0.0 {
             return;
         }
+        self.sounds.push(Sfx::Hit);
         let absorbed = damage.min(self.shield);
         self.shield -= absorbed;
         self.hull -= damage - absorbed;
@@ -350,6 +356,7 @@ impl Game {
         if self.hull <= 0.0 {
             self.hull = 0.0;
             self.blast(self.x, self.y, 26.0);
+            self.sounds.push(Sfx::BigBoom);
             self.ending = 0.001;
         }
     }
@@ -379,6 +386,11 @@ impl Game {
         };
         self.score += score * self.sector;
         self.blast(e.x, e.y, e.r * 1.6);
+        self.sounds.push(if e.kind == Kind::Boss {
+            Sfx::BigBoom
+        } else {
+            Sfx::Boom
+        });
         for i in 0..coins {
             let spread = if i == 0 { 0.0 } else { e.r + 6.0 };
             let (dx, dy) = (self.between(-spread, spread), self.between(-spread, spread));
@@ -405,6 +417,7 @@ impl Game {
 
     fn bomb(&mut self) {
         self.bombs -= 1;
+        self.sounds.push(Sfx::Bomb);
         self.orbs.clear();
         self.flash = 0.2;
         for e in &mut self.enemies {
@@ -428,6 +441,7 @@ impl Game {
     }
 
     pub fn step(&mut self, input: &Input, dt: f32) {
+        self.sounds.clear();
         self.time += dt;
         self.flash = (self.flash - dt).max(0.0);
         for b in &mut self.blasts {
@@ -511,6 +525,7 @@ impl Game {
         } else if !self.boss_sent && self.enemies.is_empty() {
             if self.warning == 0.0 {
                 self.warning = 2.5;
+                self.sounds.push(Sfx::Alarm);
             }
             self.warning -= dt;
             if self.warning <= 0.0 {
@@ -733,6 +748,11 @@ impl Game {
             p.x > -8.0
         });
         for drop in got {
+            self.sounds.push(if drop == Drop::Coin {
+                Sfx::Coin
+            } else {
+                Sfx::Power
+            });
             match drop {
                 Drop::Coin => self.credits += 5 + self.sector.min(10),
                 Drop::Repair => self.hull = (self.hull + 30.0).min(self.loadout.hull),
