@@ -3,6 +3,7 @@
 use crate::fight::{Act, Fight, Input, SHOT_COST, SPECIAL_COST};
 use crate::great;
 use crate::roster::{Button, Element, Special, Step};
+use crate::shield;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Level {
@@ -66,6 +67,8 @@ pub struct Ai {
     command: Vec<Input>,
     /// Whether it noticed the hazard on the stage.
     dodge: Option<bool>,
+    /// Whether it already thought about a shield for this threat.
+    covered: bool,
 }
 
 impl Ai {
@@ -79,6 +82,7 @@ impl Ai {
             answer: None,
             command: Vec::new(),
             dodge: None,
+            covered: false,
         }
     }
 
@@ -97,6 +101,42 @@ impl Ai {
 
         if let Some(next) = self.command.pop() {
             return next;
+        }
+        // Now and then a shield goes up against what is on the way.
+        let threat = g.shots.iter().any(|s| s.owner != me) || foe.act == Act::Great;
+        if !threat {
+            self.covered = false;
+        } else if !self.covered {
+            self.covered = true;
+            if own.shield.is_none()
+                && own.energy >= shield::COST
+                && own.act == Act::Free
+                && self.roll() < skill.defend * 0.5
+            {
+                let down = Input {
+                    down: true,
+                    ..Default::default()
+                };
+                let idle = Input::default();
+                let last = Input {
+                    special: true,
+                    ..idle
+                };
+                self.command = vec![last, idle, down, idle, down];
+                return self.command.pop().unwrap_or_default();
+            }
+        }
+        // Nothing to aim at: it wanders.
+        if foe.hidden() {
+            let x = if (g.ticks / 30).is_multiple_of(2) {
+                1.0
+            } else {
+                -1.0
+            };
+            return Input {
+                x,
+                ..Default::default()
+            };
         }
         // Fire is walked out of; wind and water are jumped or guarded.
         let danger = g.hazards.iter().find(|h| h.owner != me).copied();

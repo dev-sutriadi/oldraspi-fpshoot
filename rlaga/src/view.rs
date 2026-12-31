@@ -8,6 +8,7 @@ use crate::fight::{
 use crate::great::{self, Hazard};
 use crate::roster::{self, Element, Special, HEROES, ROSTER, STAGES};
 use crate::save::{Journey, Save};
+use crate::shield::{self, Shield};
 use ruztpi_common::canvas::{self, button, row_of, Canvas, BLUE, GREY, H, RED, W, WHITE, YELLOW};
 use ruztpi_common::font;
 use ruztpi_common::lang::Lang;
@@ -67,6 +68,7 @@ fn pose_of(f: &Fighter, ticks: u32) -> usize {
         Act::Special if f.y > 0.0 => pose::JUMP,
         Act::Special => pose::BENT,
         Act::Shoot => pose::CAST,
+        Act::Shield => pose::GUARD,
         Act::Great if f.t < before => pose::CAST,
         Act::Great if f.kind().element == Element::Shadow => pose::SPECIAL,
         Act::Great => pose::CAST,
@@ -80,6 +82,26 @@ fn pose_of(f: &Fighter, ticks: u32) -> usize {
 
 fn backdrop(c: &mut Canvas, art: &Art, arena: usize) {
     c.px.copy_from_slice(&art.arenas[arena].px);
+}
+
+/// Stand-in pictures of the shields until their sprites arrive.
+fn defence(c: &mut Canvas, s: &Shield, f: &Fighter, ticks: u32) {
+    let colour = ROSTER[element(s.element)].color;
+    let t = ticks as i32;
+    if s.round() {
+        let (x, y) = (f.x as i32, GROUND - f.y as i32 - 38);
+        for i in 0..72 {
+            let a = (i * 5 + t * 4) as f32 * std::f32::consts::PI / 180.0;
+            let r = shield::RADIUS + ((i + t / 2) % 4) as f32;
+            let (dx, dy) = (a.cos() * r, a.sin() * r * 1.4);
+            c.rect(x + dx as i32, y + dy as i32, 2, 2, colour);
+        }
+    } else if s.wall() {
+        for i in 0..5 {
+            let tall = 52 + (i * 7 + t * if s.element == Element::Earth { 0 } else { 3 }) % 14;
+            c.rect(s.x as i32 - 10 + i * 4, GROUND - tall, 4, tall, colour);
+        }
+    }
 }
 
 /// The pictures of a great move on the stage.
@@ -266,6 +288,10 @@ fn hud(c: &mut Canvas, g: &Fight) {
 pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
     backdrop(c, art, g.arena);
     for f in &g.f {
+        // A shadow on the floor would give a hidden fighter away.
+        if f.hidden() {
+            continue;
+        }
         let half = 16 - (f.y / 8.0) as i32;
         for j in 0..3 {
             c.rect(
@@ -286,6 +312,13 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
         let f = &g.f[i];
         if f.vanished() {
             art::centred(c, &art.effects[art::DUST], f.x as i32, GROUND - 14, false);
+            continue;
+        }
+        if f.hidden() {
+            // Only a shimmer gives a hidden fighter away.
+            if g.ticks.is_multiple_of(6) {
+                art::centred(c, &art.effects[art::DUST], f.x as i32, GROUND - 14, false);
+            }
             continue;
         }
         let tint = if f.flash > 0 {
@@ -310,6 +343,11 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
                 feet - 88,
                 g.ticks % 8 < 4,
             );
+        }
+    }
+    for f in &g.f {
+        if let Some(s) = f.shield {
+            defence(c, &s, f, g.ticks);
         }
     }
     for h in &g.hazards {
@@ -722,8 +760,8 @@ pub fn greats(c: &mut Canvas, art: &Art, lang: Lang, selected: usize) -> Vec<But
             "NEEDS ENERGY PAST THE WHITE MARK.",
         ),
         lang.pick(
-            "PEMAIN 2: G = L, R = I, T = O.",
-            "PLAYER 2: G = L, R = I, T = O.",
+            "PERISAI: BAWAH BAWAH R. P2: G=L R=I T=O",
+            "SHIELD: DOWN DOWN R. P2: G=L R=I T=O",
         ),
     ];
     for (i, line) in notes.iter().enumerate() {

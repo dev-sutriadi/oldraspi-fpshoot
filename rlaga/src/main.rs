@@ -7,6 +7,7 @@ mod fight;
 mod great;
 mod roster;
 mod save;
+mod shield;
 mod sound;
 mod view;
 
