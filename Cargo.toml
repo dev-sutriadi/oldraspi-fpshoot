@@ -1,5 +1,5 @@
 [workspace]
-members = ["common", "rshoot"]
+members = ["common", "rshoot", "rangkasa"]
 
 [package]
 name = "rarena"
