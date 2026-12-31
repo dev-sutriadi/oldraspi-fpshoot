@@ -23,6 +23,22 @@ pub enum Special {
     Vanish,
 }
 
+/// One step of a command, seen from the fighter.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Step {
+    Down,
+    Forward,
+    Back,
+}
+
+/// The button that ends a command.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Button {
+    Heavy,
+    Special,
+    Shot,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Element {
     Fire,
@@ -49,6 +65,53 @@ pub struct Kind {
     pub color: u32,
     move_name: (&'static str, &'static str),
     shot_name: (&'static str, &'static str),
+}
+
+impl Element {
+    /// Two taps and a button that call up the element's great move.
+    pub fn command(self) -> ([Step; 2], Button) {
+        use Step::{Back, Down, Forward};
+        match self {
+            Element::Fire => ([Down, Forward], Button::Shot),
+            Element::Water => ([Back, Forward], Button::Shot),
+            Element::Wind => ([Forward, Forward], Button::Shot),
+            Element::Earth => ([Down, Down], Button::Heavy),
+            Element::Lightning => ([Down, Down], Button::Shot),
+            Element::Ice => ([Down, Back], Button::Shot),
+            Element::Poison => ([Back, Back], Button::Shot),
+            Element::Shadow => ([Forward, Back], Button::Special),
+        }
+    }
+
+    /// The command in words, for the given player's keys (0 or 1).
+    pub fn command_text(self, player: usize, lang: Lang) -> String {
+        let (steps, button) = self.command();
+        let word = |s: Step| match s {
+            Step::Down => lang.pick("BAWAH", "DOWN"),
+            Step::Forward => lang.pick("MAJU", "FWD"),
+            Step::Back => lang.pick("MUNDUR", "BACK"),
+        };
+        let key = match button {
+            Button::Heavy => ["G", "L"],
+            Button::Special => ["R", "I"],
+            Button::Shot => ["T", "O"],
+        }[player];
+        format!("{} {} {key}", word(steps[0]), word(steps[1]))
+    }
+
+    pub fn great_name(self, lang: Lang) -> &'static str {
+        let (id, en) = match self {
+            Element::Fire => ("LAUTAN API", "SEA OF FIRE"),
+            Element::Water => ("TIGA GELOMBANG", "THREE WAVES"),
+            Element::Wind => ("PUTING BELIUNG", "WHIRLWIND"),
+            Element::Earth => ("PILAR BUMI", "EARTH PILLARS"),
+            Element::Lightning => ("LIMA PETIR", "FIVE BOLTS"),
+            Element::Ice => ("BADAI SALJU", "BLIZZARD"),
+            Element::Poison => ("KABUT RACUN", "POISON MIST"),
+            Element::Shadow => ("TIGA BAYANGAN", "THREE SHADOWS"),
+        };
+        lang.pick(id, en)
+    }
 }
 
 impl Kind {

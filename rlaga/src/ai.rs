@@ -1,7 +1,8 @@
 //! The computer opponent: it plays with the same inputs as a person.
 
 use crate::fight::{Act, Fight, Input, SHOT_COST, SPECIAL_COST};
-use crate::roster::{Element, Special};
+use crate::great;
+use crate::roster::{Button, Element, Special, Step};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Level {
@@ -61,6 +62,10 @@ pub struct Ai {
     left: u32,
     /// The answer to the attack that is on its way, once decided.
     answer: Option<Input>,
+    /// Inputs of a great move still to be given, last first.
+    command: Vec<Input>,
+    /// Whether it noticed the hazard on the stage.
+    dodge: Option<bool>,
 }
 
 impl Ai {
@@ -72,6 +77,8 @@ impl Ai {
             plan: Input::default(),
             left: 0,
             answer: None,
+            command: Vec::new(),
+            dodge: None,
         }
     }
 
@@ -88,7 +95,65 @@ impl Ai {
         let gap = (foe.x - own.x).abs();
         let skill = self.level.skill();
 
-        let blow = matches!(foe.act, Act::Jab | Act::Heavy | Act::Special)
+        if let Some(next) = self.command.pop() {
+            return next;
+        }
+        // Fire is walked out of; wind and water are jumped or guarded.
+        let danger = g.hazards.iter().find(|h| h.owner != me).copied();
+        match danger {
+            None => self.dodge = None,
+            Some(h) => {
+                let noticed = match self.dodge {
+                    Some(yes) => yes,
+                    None => {
+                        let yes = self.roll() < skill.defend + self.progress * 0.12;
+                        self.dodge = Some(yes);
+                        yes
+                    }
+                };
+                let near = (h.x - own.x).abs();
+                let away = if own.x >= h.x { 1.0 } else { -1.0 };
+                // Against a wall the way out is past the middle.
+                let out = if !(60.0..260.0).contains(&own.x) {
+                    (160.0 - own.x).signum()
+                } else {
+                    away
+                };
+                if noticed {
+                    match h.element {
+                        Element::Fire if near < 60.0 => {
+                            return Input {
+                                x: out,
+                                ..Default::default()
+                            }
+                        }
+                        Element::Lightning | Element::Earth if near < 30.0 => {
+                            return Input {
+                                x: out,
+                                ..Default::default()
+                            }
+                        }
+                        Element::Wind | Element::Water if near < 70.0 => {
+                            return Input {
+                                x: -toward,
+                                up: near < 55.0,
+                                ..Default::default()
+                            }
+                        }
+                        Element::Ice => {
+                            return Input {
+                                x: -toward,
+                                ..Default::default()
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        let shadow = foe.act == Act::Great && foe.kind().element == Element::Shadow;
+        let blow = (matches!(foe.act, Act::Jab | Act::Heavy | Act::Special) || shadow)
             && gap < if foe.act == Act::Special { 110.0 } else { 62.0 };
         let shot = g
             .shots
@@ -144,6 +209,19 @@ impl Ai {
         let rich = |cost: f32| own.energy >= cost;
         let idle = Input::default();
         let walk = Input { x: toward, ..idle };
+        let ready = rich(great::COST) && g.hazards.iter().all(|h| h.owner != me);
+        if go && ready && self.roll() < 0.35 {
+            let element = own.kind().element;
+            let near = match element {
+                Element::Shadow | Element::Fire | Element::Poison => true,
+                Element::Lightning | Element::Earth => true,
+                _ => gap > 50.0,
+            };
+            if near {
+                self.command = command_inputs(element, toward);
+                return self.command.pop().unwrap_or_default();
+            }
+        }
         let press = if !go {
             // Waits, or steps back a little.
             if choice < 0.3 {
@@ -196,6 +274,28 @@ impl Ai {
         self.plan = if held { press } else { idle };
         press
     }
+}
+
+/// What has to be pressed for a great move, last first.
+fn command_inputs(element: Element, toward: f32) -> Vec<Input> {
+    let ([a, b], button) = element.command();
+    let idle = Input::default();
+    let tap = |s: Step| Input {
+        x: match s {
+            Step::Forward => toward,
+            Step::Back => -toward,
+            Step::Down => 0.0,
+        },
+        down: s == Step::Down,
+        ..idle
+    };
+    let last = Input {
+        heavy: button == Button::Heavy,
+        special: button == Button::Special,
+        shot: button == Button::Shot,
+        ..idle
+    };
+    vec![last, idle, tap(b), idle, tap(a), idle]
 }
 
 #[cfg(test)]

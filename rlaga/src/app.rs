@@ -88,6 +88,7 @@ impl Pad {
 enum State {
     Menu,
     Keys,
+    Greats,
     Heroes,
     Levels,
     Card,
@@ -212,6 +213,7 @@ impl App {
             Action::Again => self.start(),
             Action::Resume => self.go(State::Fight),
             Action::Keys => self.go(State::Keys),
+            Action::Greats => self.go(State::Greats),
             Action::Menu => self.go(State::Menu),
             Action::Language => {
                 self.lang = if self.lang == Lang::Id {
@@ -357,6 +359,7 @@ impl App {
         self.buttons = match self.state {
             State::Menu => view::menu(c, art, lang, on, &self.save, t),
             State::Keys => view::keys(c, art, lang, on),
+            State::Greats => view::greats(c, art, lang, on),
             State::Heroes => view::heroes(c, art, lang, on, &self.save, t),
             State::Levels => view::levels(c, art, lang, on, self.journey.hero),
             State::Card => view::card(c, art, lang, on, self.journey),

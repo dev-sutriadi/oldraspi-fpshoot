@@ -5,6 +5,7 @@ use crate::art::{self, pose, Art, Tint};
 use crate::fight::{
     Act, Fight, Fighter, Phase, Spark, ENERGY, SHOT_COST, SPECIAL_COST, TICKS, WINS,
 };
+use crate::great::{self, Hazard};
 use crate::roster::{self, Element, Special, HEROES, ROSTER, STAGES};
 use crate::save::{Journey, Save};
 use ruztpi_common::canvas::{self, button, row_of, Canvas, BLUE, GREY, H, RED, W, WHITE, YELLOW};
@@ -17,6 +18,7 @@ pub enum Action {
     Story,
     Versus,
     Keys,
+    Greats,
     Language,
     Sound,
     Quit,
@@ -65,6 +67,9 @@ fn pose_of(f: &Fighter, ticks: u32) -> usize {
         Act::Special if f.y > 0.0 => pose::JUMP,
         Act::Special => pose::BENT,
         Act::Shoot => pose::CAST,
+        Act::Great if f.t < before => pose::CAST,
+        Act::Great if f.kind().element == Element::Shadow => pose::SPECIAL,
+        Act::Great => pose::CAST,
         Act::Hurt => pose::HURT,
         Act::Guard => pose::GUARD,
         Act::Fall => pose::FALL,
@@ -75,6 +80,112 @@ fn pose_of(f: &Fighter, ticks: u32) -> usize {
 
 fn backdrop(c: &mut Canvas, art: &Art, arena: usize) {
     c.px.copy_from_slice(&art.arenas[arena].px);
+}
+
+/// Stand-in pictures of the great moves until their sprites arrive.
+fn great_move(c: &mut Canvas, h: &Hazard) {
+    let t = h.t as i32;
+    let x = h.x as i32;
+    // A cheap scatter that changes from tick to tick.
+    let noise = |i: i32, n: i32| (i * 37 + t * 17 + i * i * 11).rem_euclid(n);
+    match h.element {
+        Element::Fire => {
+            if h.t < great::FIRE_WARN {
+                c.rect(x - 40, GROUND - 2, 80, 2, 0xf2652a);
+                return;
+            }
+            for i in 0..16 {
+                let at = x - 40 + i * 5;
+                let tall = 14 + noise(i, 30);
+                c.rect(at, GROUND - tall, 5, tall, 0xd9381e);
+                c.rect(at + 1, GROUND - tall * 2 / 3, 3, tall * 2 / 3, 0xf2902a);
+                c.rect(at + 2, GROUND - tall / 3, 1, tall / 3, YELLOW);
+            }
+        }
+        Element::Water => {
+            for (_, wave) in h.waves() {
+                let x = wave as i32;
+                c.disc(x, GROUND - 22, 14, 0x2a6fd0);
+                c.rect(x - 14, GROUND - 22, 28, 22, 0x2a6fd0);
+                c.disc(x + 7 * h.dir as i32, GROUND - 30, 7, 0x9fd8ff);
+                for i in 0..8 {
+                    c.disc(
+                        x - 12 + noise(i, 24),
+                        GROUND - 34 + noise(i + 3, 10),
+                        1,
+                        WHITE,
+                    );
+                }
+            }
+        }
+        Element::Wind => {
+            for row in 0..16 {
+                let half = 5 + row * 3 / 2;
+                let sway = noise(row, 9) - 4;
+                let y = GROUND - 4 - row * 5;
+                c.rect(x - half + sway, y, half * 2, 2, 0xbdf2c8);
+                c.rect(x - half / 2 - sway, y + 2, half, 1, 0x5cc487);
+            }
+        }
+        Element::Earth => {
+            let at = h.t % great::PILLAR_STEP;
+            if at < great::PILLAR_WARN {
+                for i in 0..6 {
+                    c.rect(x - 16 + i * 6, GROUND - 1 - noise(i, 4), 4, 2, 0x6a4a2a);
+                }
+                return;
+            }
+            let up = ((at - great::PILLAR_WARN + 1) as i32 * 30).min(84);
+            for row in 0..up {
+                let half = 14 - (84 - up + (up - row)).min(84) / 10 + 2;
+                let half = half.clamp(3, 14);
+                c.rect(x - half, GROUND - row, half * 2, 1, 0x8a6238);
+                c.rect(x - half, GROUND - row, half / 2 + 1, 1, 0xb98d55);
+            }
+        }
+        Element::Lightning => {
+            let at = h.t % great::BOLT_STEP;
+            if at < great::BOLT_WARN {
+                c.rect(x - 12, GROUND - 2, 24, 2, YELLOW);
+                return;
+            }
+            let mut from = x;
+            for row in 0..(GROUND / 12 + 1) {
+                let y = row * 12;
+                let next = if y + 12 >= GROUND {
+                    x
+                } else {
+                    x + noise(row, 21) - 10
+                };
+                for step in 0..12.min(GROUND - y) {
+                    let at = from + (next - from) * step / 12;
+                    c.rect(at - 3, y + step, 7, 1, YELLOW);
+                    c.rect(at - 1, y + step, 3, 1, WHITE);
+                }
+                from = next;
+            }
+            c.disc(x, GROUND - 4, 9, WHITE);
+        }
+        Element::Ice => {
+            let reach = (t * 12).min(W as i32);
+            for i in 0..140 {
+                let along = (i * 53 + t * 23).rem_euclid(reach.max(1));
+                let at = x + h.dir as i32 * along;
+                let y = GROUND - 2 - (i * 29 + t * 3).rem_euclid(96);
+                c.rect(at, y, 4, 1, if i % 3 == 0 { 0x9fd8ff } else { WHITE });
+            }
+        }
+        Element::Poison => {
+            // Thick enough to hide whoever is inside.
+            for i in 0..26 {
+                let at = x - 28 + noise(i / 2, 56);
+                let y = GROUND - 12 - (i * 23).rem_euclid(62) - noise(i, 5);
+                let colour = [0x3f7a2a, 0x66a838, 0x6b3f8a][i as usize % 3];
+                c.disc(at, y, 6 + i % 5, colour);
+            }
+        }
+        Element::Shadow => {}
+    }
 }
 
 /// A bar whose full part stays next to the clock.
@@ -99,12 +210,27 @@ fn hud(c: &mut Canvas, g: &Fight) {
         let ex = if left { x + WIDE - half } else { x };
         c.rect(ex, 19, half, 4, 0x101828);
         let ready = f.energy >= SPECIAL_COST.max(SHOT_COST);
+        let great = f.energy >= great::COST;
         meter(
             c,
             (ex, 19, half, 4),
             f.energy / ENERGY,
-            if ready { 0x3fd0ff } else { 0x3a6090 },
+            if great {
+                0xff7ad9
+            } else if ready {
+                0x3fd0ff
+            } else {
+                0x3a6090
+            },
             left,
+        );
+        let mark = (half as f32 * great::COST / ENERGY) as i32;
+        c.rect(
+            if left { ex + half - mark } else { ex + mark },
+            19,
+            1,
+            4,
+            WHITE,
         );
         let name = f.kind().name;
         if left {
@@ -154,7 +280,7 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
     // The one who attacks is drawn in front.
     let front = usize::from(matches!(
         g.f[1].act,
-        Act::Jab | Act::Heavy | Act::Special | Act::Shoot
+        Act::Jab | Act::Heavy | Act::Special | Act::Shoot | Act::Great
     ));
     for i in [1 - front, front] {
         let f = &g.f[i];
@@ -185,6 +311,9 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
                 g.ticks % 8 < 4,
             );
         }
+    }
+    for h in &g.hazards {
+        great_move(c, h);
     }
     for s in &g.shots {
         // Grows once, then flickers between the two large frames.
@@ -441,6 +570,7 @@ pub fn pick(c: &mut Canvas, art: &Art, lang: Lang, at: [usize; 2], locked: [bool
         lang.pick("PILIH PETARUNG", "CHOOSE YOUR FIGHTER"),
     );
     const COLOURS: [u32; 2] = [RED, BLUE];
+    const PINK: u32 = 0xff7ad9;
     for (k, kind) in ROSTER.iter().enumerate() {
         let (x, y) = (76 + (k as i32 % 4) * 43, 34 + (k as i32 / 4) * 22);
         c.rect(x, y, 40, 19, 0x1c2233);
@@ -481,11 +611,11 @@ pub fn pick(c: &mut Canvas, art: &Art, lang: Lang, at: [usize; 2], locked: [bool
                 COLOURS[p],
             ),
             (kind.move_name(lang).to_string(), WHITE),
-            (kind.shot_name(lang).to_string(), WHITE),
+            (kind.element.command_text(p, lang), PINK),
             if locked[p] {
                 (lang.pick("SIAP!", "READY!").to_string(), YELLOW)
             } else {
-                let keys = [["F", "K"][p], lang.pick("UNTUK MEMILIH", "TO CHOOSE")];
+                let keys = [["F", "K"][p], lang.pick("MEMILIH", "CHOOSES")];
                 (keys.join(" "), GREY)
             },
         ];
@@ -562,7 +692,45 @@ pub fn keys(c: &mut Canvas, art: &Art, lang: Lang, selected: usize) -> Vec<Butto
     for (i, line) in notes.iter().enumerate() {
         c.text(20, 146 + i as i32 * 12, 1, 0xc8d4ff, line);
     }
-    row_of(214, &[("MENU", Action::Menu)], selected, c)
+    let items = [
+        (lang.pick("JURUS BESAR", "GREAT MOVES"), Action::Greats),
+        ("MENU", Action::Menu),
+    ];
+    row_of(214, &items, selected, c)
+}
+
+pub fn greats(c: &mut Canvas, art: &Art, lang: Lang, selected: usize) -> Vec<Button> {
+    backdrop(c, art, 0);
+    canvas::dim(c);
+    c.centered(8, 2, YELLOW, lang.pick("JURUS BESAR", "GREAT MOVES"));
+    for (i, kind) in ROSTER.iter().enumerate() {
+        let y = 34 + i as i32 * 17;
+        c.text(10, y, 1, kind.color, kind.name);
+        c.text(58, y, 1, WHITE, kind.element.great_name(lang));
+        c.text(166, y, 1, YELLOW, &kind.element.command_text(0, lang));
+    }
+    let notes = [
+        lang.pick(
+            "KETUK ARAH SATU PER SATU, LALU TOMBOLNYA.",
+            "TAP THE DIRECTIONS IN TURN, THEN THE BUTTON.",
+        ),
+        lang.pick(
+            "BUTUH ENERGI MELEWATI GARIS PUTIH.",
+            "NEEDS ENERGY PAST THE WHITE MARK.",
+        ),
+        lang.pick(
+            "PEMAIN 2: G = L, R = I, T = O.",
+            "PLAYER 2: G = L, R = I, T = O.",
+        ),
+    ];
+    for (i, line) in notes.iter().enumerate() {
+        c.text(10, 174 + i as i32 * 12, 1, 0xc8d4ff, line);
+    }
+    let items = [
+        (lang.pick("KENDALI", "CONTROLS"), Action::Keys),
+        ("MENU", Action::Menu),
+    ];
+    row_of(214, &items, selected, c)
 }
 
 pub fn pause(c: &mut Canvas, lang: Lang, selected: usize) -> Vec<Button> {
@@ -681,6 +849,11 @@ mod tests {
                 assert!(s.bytes().all(font::has), "{s}");
             }
             for k in &ROSTER {
+                assert!(font::width(k.element.great_name(lang), 1) <= 104);
+                for p in 0..2 {
+                    let text = k.element.command_text(p, lang);
+                    assert!(font::width(&text, 1) <= 126, "{text}");
+                }
                 assert!(
                     font::width(k.move_name(lang), 1) <= 126,
                     "{}",

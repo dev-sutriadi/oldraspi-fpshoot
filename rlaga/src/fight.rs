@@ -1,6 +1,7 @@
 //! The rules of a match. Runs in fixed ticks, 30 a second.
 
-use crate::roster::{Element, Kind, Special, ROSTER};
+use crate::great::{self, Hazard};
+use crate::roster::{Button, Element, Kind, Special, Step, ROSTER};
 use crate::sound::Sfx;
 
 pub const TICKS: u32 = 30;
@@ -21,6 +22,8 @@ const OUTRO: u32 = 75;
 /// A combo ends with a fall after this many hits, so nobody stays locked.
 const COMBO: u32 = 6;
 pub const WINS: u8 = 2;
+/// Ticks within which a command has to be finished, from its first tap.
+const COMMAND: u32 = 24;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
@@ -29,6 +32,8 @@ pub enum Act {
     Heavy,
     Special,
     Shoot,
+    /// Calling up the great move.
+    Great,
     Hurt,
     Guard,
     /// In the air after a heavy hit, then lying down.
@@ -39,7 +44,10 @@ pub enum Act {
 
 impl Act {
     fn attacks(self) -> bool {
-        matches!(self, Act::Jab | Act::Heavy | Act::Special | Act::Shoot)
+        matches!(
+            self,
+            Act::Jab | Act::Heavy | Act::Special | Act::Shoot | Act::Great
+        )
     }
 }
 
@@ -65,7 +73,8 @@ struct Hit {
     /// Only a crouching guard stops it.
     low: bool,
     poison: bool,
-    freeze: bool,
+    /// Ticks the one hit stays frozen.
+    freeze: u32,
 }
 
 const PLAIN: Hit = Hit {
@@ -75,7 +84,7 @@ const PLAIN: Hit = Hit {
     knock: false,
     low: false,
     poison: false,
-    freeze: false,
+    freeze: 0,
 };
 
 pub struct Fighter {
@@ -109,6 +118,9 @@ pub struct Fighter {
     /// Asked for during another move; still counts for a few ticks.
     queued: Option<(Act, u32)>,
     away: bool,
+    /// The last two direction taps and how many ticks ago they were.
+    taps: [(Option<Step>, u32); 2],
+    held: (bool, i8),
 }
 
 impl Fighter {
@@ -138,6 +150,8 @@ impl Fighter {
             power: 1.0,
             queued: None,
             away: false,
+            taps: [(None, 0); 2],
+            held: (false, 0),
         };
         f.reset(side);
         f
@@ -150,6 +164,7 @@ impl Fighter {
         (self.frozen, self.poison, self.flash, self.combo) = (0, 0, 0, 0);
         (self.crouch, self.walking, self.away) = (false, false, false);
         self.queued = None;
+        self.taps = [(None, 0); 2];
         self.set(Act::Free);
     }
 
@@ -169,6 +184,10 @@ impl Fighter {
             Act::Jab => (2, 2, 3),
             Act::Heavy => (5, 3, 7),
             Act::Shoot => (6, 1, 8),
+            Act::Great if self.kind().element == Element::Shadow => {
+                (great::CAST, 3 * great::SHADOW_STEP, 8)
+            }
+            Act::Great => (great::CAST, 1, 12),
             Act::Special => match self.kind().special {
                 Special::Uppercut => (3, 7, 12),
                 Special::Spin => (4, 9, 6),
@@ -185,13 +204,23 @@ impl Fighter {
 
     /// Gone into the shadow: not drawn and cannot be hit.
     pub fn vanished(&self) -> bool {
+        if self.act == Act::Great && self.kind().element == Element::Shadow {
+            // Seen only at the moment of each strike.
+            let (before, during, _) = self.frames();
+            return (before / 2..before + during).contains(&self.t)
+                && !(self.t >= before
+                    && (8..14).contains(&((self.t - before) % great::SHADOW_STEP)));
+        }
         self.act == Act::Special
             && self.kind().special == Special::Vanish
             && (6..11).contains(&self.t)
     }
 
     fn safe(&self) -> bool {
-        self.vanished() || matches!(self.act, Act::Fall | Act::Down | Act::Win)
+        let in_shadow = self.act == Act::Great
+            && self.kind().element == Element::Shadow
+            && self.t >= great::CAST / 2;
+        in_shadow || self.vanished() || matches!(self.act, Act::Fall | Act::Down | Act::Win)
     }
 
     fn height(&self) -> f32 {
@@ -202,11 +231,47 @@ impl Fighter {
         }
     }
 
-    /// Moves on its own for one tick.
-    fn advance(&mut self, input: Input, other: f32) {
+    /// Notes a tap of a direction, seen from where the fighter looks.
+    fn note(&mut self, input: Input, other: f32) {
+        for tap in &mut self.taps {
+            tap.1 = tap.1.saturating_add(1);
+        }
+        let toward = if other >= self.x { 1.0 } else { -1.0 };
+        let side = (input.x * toward) as i8;
+        let step = if side != self.held.1 && side != 0 {
+            Some(if side > 0 { Step::Forward } else { Step::Back })
+        } else if input.down && !self.held.0 {
+            Some(Step::Down)
+        } else {
+            None
+        };
+        self.held = (input.down, side);
+        if let Some(step) = step {
+            self.taps = [self.taps[1], (Some(step), 0)];
+        }
+    }
+
+    /// Whether this press ends the command of the great move.
+    fn commands(&self, input: Input) -> bool {
+        let (steps, button) = self.kind().element.command();
+        let pressed = match button {
+            Button::Heavy => input.heavy,
+            Button::Special => input.special,
+            Button::Shot => input.shot,
+        };
+        pressed
+            && self.taps[0].0 == Some(steps[0])
+            && self.taps[1].0 == Some(steps[1])
+            && self.taps[0].1 <= COMMAND
+    }
+
+    /// Moves on its own for one tick. `free` is false while an earlier great
+    /// move of this fighter is still on the stage.
+    fn advance(&mut self, input: Input, other: f32, free: bool) {
         self.energy = (self.energy + 0.33).min(ENERGY);
         self.shown = (self.shown - 0.8).max(self.hp);
         self.flash = self.flash.saturating_sub(1);
+        self.note(input, other);
         if self.poison > 0 {
             self.poison -= 1;
             // Poison weakens but never ends a round.
@@ -223,7 +288,12 @@ impl Fighter {
             (input.heavy, Act::Heavy),
             (input.jab, Act::Jab),
         ];
+        let great = free && self.energy >= great::COST && self.commands(input);
+        if great {
+            self.taps = [(None, 0); 2];
+        }
         self.queued = match wanted.iter().find(|w| w.0) {
+            _ if great => Some((Act::Great, 8)),
             Some(w) => Some((w.1, 5)),
             None => self
                 .queued
@@ -281,6 +351,7 @@ impl Fighter {
             let cost = match act {
                 Act::Special => SPECIAL_COST,
                 Act::Shoot => SHOT_COST,
+                Act::Great => great::COST,
                 _ => 0.0,
             };
             // In the air there are only punches and kicks.
@@ -337,12 +408,28 @@ impl Fighter {
 
     /// The blow that lands on `other` in this tick, if any.
     fn strikes(&self, other: &Fighter) -> Option<Hit> {
-        if !self.act.attacks() || self.act == Act::Shoot || self.frozen > 0 || other.safe() {
+        let shadow = self.act == Act::Great && self.kind().element == Element::Shadow;
+        let thrown = matches!(self.act, Act::Shoot | Act::Great) && !shadow;
+        if !self.act.attacks() || thrown || self.frozen > 0 || other.safe() {
             return None;
         }
         let (before, during, _) = self.frames();
         if !(before..before + during).contains(&self.t) {
             return None;
+        }
+        if shadow {
+            // Three strikes, each in the middle of its step.
+            let at = self.t - before;
+            let due = (8..14).contains(&(at % great::SHADOW_STEP))
+                && self.landed <= at / great::SHADOW_STEP;
+            let ahead = (other.x - self.x) * self.face;
+            return (due && (-10.0..=52.0).contains(&ahead)).then_some(Hit {
+                damage: 3.0 * self.power,
+                stun: 16,
+                push: 1.0,
+                knock: at / great::SHADOW_STEP == 2,
+                ..PLAIN
+            });
         }
         let kind = self.kind();
         let special = (self.act == Act::Special).then_some(kind.special);
@@ -498,12 +585,12 @@ impl Fighter {
             self.combo += 1;
             self.flash = 2;
             self.crouch = false;
-            self.frozen = if hit.freeze { 28 } else { 0 };
+            self.frozen = hit.freeze;
             if hit.poison {
                 self.poison = 90;
             }
             let falls = hit.knock || self.y > 0.0 || self.combo >= COMBO;
-            if falls && !hit.freeze {
+            if falls && hit.freeze == 0 {
                 self.set(Act::Fall);
                 self.vy = 8.0;
             } else {
@@ -592,7 +679,7 @@ impl Shot {
                 damage: 6.0,
                 stun: 6,
                 push: 0.0,
-                freeze: true,
+                freeze: 28,
                 ..PLAIN
             },
             Element::Poison => Hit {
@@ -675,6 +762,7 @@ pub enum Phase {
 pub struct Fight {
     pub f: [Fighter; 2],
     pub shots: Vec<Shot>,
+    pub hazards: Vec<Hazard>,
     pub effects: Vec<Effect>,
     /// What is to be heard of the last tick.
     pub sounds: Vec<Sfx>,
@@ -690,6 +778,7 @@ impl Fight {
         Self {
             f: [Fighter::new(kinds[0], 0), Fighter::new(kinds[1], 1)],
             shots: Vec::new(),
+            hazards: Vec::new(),
             effects: Vec::new(),
             sounds: Vec::new(),
             phase: Phase::Intro(INTRO),
@@ -769,6 +858,7 @@ impl Fight {
         let out = a <= 0.0 || b <= 0.0;
         self.sounds.push(if out { Sfx::Ko } else { Sfx::Gong });
         self.shots.clear();
+        self.hazards.clear();
         self.phase = Phase::Outro(winner, OUTRO);
     }
 
@@ -780,6 +870,7 @@ impl Fight {
         self.f[0].reset(0);
         self.f[1].reset(1);
         self.shots.clear();
+        self.hazards.clear();
         self.round += 1;
         self.left = ROUND;
         self.phase = Phase::Intro(INTRO);
@@ -790,7 +881,8 @@ impl Fight {
         for i in 0..2 {
             let was_up = self.f[i].y > 0.0;
             let was = self.f[i].act;
-            self.f[i].advance(inputs[i], at[1 - i]);
+            let free = self.hazards.iter().all(|h| h.owner != i);
+            self.f[i].advance(inputs[i], at[1 - i], free);
             if was_up && self.f[i].y <= 0.0 {
                 self.effect(Spark::Dust, self.f[i].x, 6.0, false);
             }
@@ -833,6 +925,7 @@ impl Fight {
             }
         }
         self.fly_shots();
+        self.run_hazards();
     }
 
     /// What a move does besides hitting.
@@ -843,16 +936,35 @@ impl Fight {
             match (f.act, f.kind().special) {
                 (Act::Special, Special::Vanish) => self.sounds.push(Sfx::Shadow),
                 (Act::Jab | Act::Heavy | Act::Special, _) => self.sounds.push(Sfx::Swing),
+                (Act::Great, _) => self.sounds.push(Sfx::Gong),
                 _ => {}
             }
         }
-        if f.frozen > 0 || f.t != f.frames().0 {
+        if f.frozen > 0 {
+            return;
+        }
+        if f.act == Act::Great && f.kind().element == Element::Shadow {
+            return self.shadow_step(i);
+        }
+        if f.t != f.frames().0 {
             return;
         }
         match f.act {
             Act::Shoot => {
                 self.sounds.push(Sfx::launch(f.kind().element));
                 self.shots.push(Shot::of(f, i));
+            }
+            Act::Great => {
+                let element = f.kind().element;
+                let other = self.f[1 - i].x;
+                let x = match element {
+                    Element::Wind | Element::Water => f.x + f.face * 24.0,
+                    Element::Ice => f.x,
+                    _ => other,
+                };
+                let dir = f.face;
+                self.sounds.push(Sfx::launch(element));
+                self.hazards.push(Hazard::new(i, element, x, dir));
             }
             Act::Special if f.kind().special == Special::Quake => {
                 self.sounds.push(Sfx::Earth);
@@ -874,6 +986,176 @@ impl Fight {
             }
             _ => {}
         }
+    }
+
+    /// Comes out of the shadow beside the opponent, one side after the other.
+    fn shadow_step(&mut self, i: usize) {
+        let (before, during, _) = self.f[i].frames();
+        let t = self.f[i].t;
+        if !(before..before + during).contains(&t)
+            || !(t - before).is_multiple_of(great::SHADOW_STEP)
+        {
+            return;
+        }
+        let n = (t - before) / great::SHADOW_STEP;
+        let other = self.f[1 - i].x;
+        let side = if n.is_multiple_of(2) { 1.0 } else { -1.0 };
+        let mut x = other + side * 30.0;
+        if !(LEFT..=RIGHT).contains(&x) {
+            x = other - side * 30.0;
+        }
+        let f = &mut self.f[i];
+        f.x = x;
+        f.face = if other >= x { 1.0 } else { -1.0 };
+        self.sounds.push(Sfx::Shadow);
+    }
+
+    /// A blow from something on the stage.
+    fn hazard_hit(&mut self, owner: usize, element: Element, from: f32, mut hit: Hit) {
+        let target = 1 - owner;
+        hit.damage *= self.f[owner].power;
+        let y = self.f[target].y + 40.0;
+        let x = self.f[target].x;
+        let guarded = self.f[target].take(hit, from);
+        self.sounds.push(if guarded {
+            Sfx::Guard
+        } else {
+            Sfx::impact(element)
+        });
+        let spark = if guarded { Spark::Guard } else { Spark::Hit };
+        self.effect(spark, x, y, from < 0.0);
+    }
+
+    fn run_hazards(&mut self) {
+        let mut hazards = std::mem::take(&mut self.hazards);
+        for h in &mut hazards {
+            h.t += 1;
+            let foe = &self.f[1 - h.owner];
+            let (x, y, safe) = (foe.x, foe.y, foe.safe());
+            let gap = x - h.x;
+            let from = if gap * h.dir >= 0.0 { h.dir } else { -h.dir };
+            let mut blow = None;
+            match h.element {
+                // Flames on the floor: walk or jump out.
+                Element::Fire => {
+                    if h.t >= great::FIRE_WARN
+                        && (h.t - great::FIRE_WARN).is_multiple_of(12)
+                        && gap.abs() < 40.0 + HALF
+                        && y < 24.0
+                    {
+                        blow = Some(Hit {
+                            damage: 6.0,
+                            stun: 4,
+                            push: 0.0,
+                            low: false,
+                            ..PLAIN
+                        });
+                    }
+                }
+                // Travels to the opponent and strikes again and again.
+                Element::Wind => {
+                    h.x += h.dir * if gap.abs() < 6.0 { 0.0 } else { 3.5 };
+                    if h.t % 6 == 0 && gap.abs() < 20.0 + HALF && y < 80.0 && h.hits < 5 {
+                        blow = Some(Hit {
+                            damage: 4.0,
+                            stun: 9,
+                            push: 1.0,
+                            knock: h.hits == 4,
+                            ..PLAIN
+                        });
+                    }
+                    if h.hits >= 5 || !(-30.0..350.0).contains(&h.x) {
+                        h.t = h.life();
+                    }
+                }
+                // Each bolt picks its spot a moment before it falls.
+                Element::Lightning => {
+                    let at = h.t % great::BOLT_STEP;
+                    if at == 1 {
+                        h.x = x;
+                    }
+                    if at == great::BOLT_WARN && (x - h.x).abs() < 12.0 + HALF {
+                        blow = Some(Hit {
+                            damage: 5.0,
+                            stun: 8,
+                            push: 0.0,
+                            knock: h.t > 4 * great::BOLT_STEP,
+                            ..PLAIN
+                        });
+                    }
+                }
+                Element::Earth => {
+                    let at = h.t % great::PILLAR_STEP;
+                    if at == 1 {
+                        h.x = x;
+                    }
+                    if at == great::PILLAR_WARN && (x - h.x).abs() < 14.0 + HALF && y < 50.0 {
+                        blow = Some(Hit {
+                            damage: 11.0,
+                            stun: 12,
+                            push: 0.0,
+                            knock: h.t > 2 * great::PILLAR_STEP,
+                            ..PLAIN
+                        });
+                    }
+                }
+                // Three waves; each strikes once, a high jump clears them.
+                Element::Water => {
+                    let waves: Vec<_> = h.waves().collect();
+                    for (i, wave) in waves {
+                        if h.hits & (1 << i) == 0
+                            && (x - wave).abs() < 10.0 + HALF
+                            && y < 40.0
+                            && !safe
+                        {
+                            h.hits |= 1 << i;
+                            blow = Some(Hit {
+                                damage: 4.0,
+                                stun: 10,
+                                push: 8.0,
+                                knock: i == 2,
+                                ..PLAIN
+                            });
+                        }
+                    }
+                }
+                // Sweeps the stage ahead of the caster and freezes.
+                Element::Ice => {
+                    let reach = h.t as f32 * 12.0;
+                    let ahead = gap * h.dir;
+                    if h.hits == 0 && (-10.0..reach).contains(&ahead) {
+                        blow = Some(Hit {
+                            damage: 12.0,
+                            stun: 8,
+                            push: 0.0,
+                            freeze: 75,
+                            ..PLAIN
+                        });
+                    }
+                }
+                // A cloud that drifts after the opponent; it weakens but
+                // does not stop anyone.
+                Element::Poison => {
+                    h.x += (x - h.x).clamp(-0.8, 0.8);
+                    if (x - h.x).abs() < 30.0 && y < 60.0 && !safe {
+                        let target = &mut self.f[1 - h.owner];
+                        target.poison = target.poison.max(20);
+                        if h.t % 6 == 0 {
+                            target.hp = (target.hp - 1.4).max(target.hp.min(1.0));
+                        }
+                    }
+                }
+                Element::Shadow => {}
+            }
+            if let (Some(hit), false) = (blow, safe) {
+                if h.element != Element::Water {
+                    h.hits += 1;
+                }
+                self.hazard_hit(h.owner, h.element, from, hit);
+            }
+        }
+        hazards.retain(|h| h.t < h.life());
+        self.hazards = hazards;
     }
 
     /// Fighters on the same height cannot stand inside each other.
@@ -1140,6 +1422,81 @@ mod tests {
             }
         }
         assert_eq!(g.phase, Phase::Over(0));
+    }
+
+    /// Taps the two directions of the command and its button.
+    fn command(g: &mut Fight) {
+        let ([a, b], button) = g.f[0].kind().element.command();
+        let tap = |s: Step| Input {
+            x: match s {
+                Step::Forward => 1.0,
+                Step::Back => -1.0,
+                Step::Down => 0.0,
+            },
+            down: s == Step::Down,
+            ..IDLE
+        };
+        for input in [tap(a), IDLE, tap(b), IDLE] {
+            g.step([input, IDLE]);
+        }
+        g.step([
+            Input {
+                heavy: button == Button::Heavy,
+                special: button == Button::Special,
+                shot: button == Button::Shot,
+                ..IDLE
+            },
+            IDLE,
+        ]);
+    }
+
+    #[test]
+    fn every_great_move_comes_out_and_hurts() {
+        for (k, kind) in ROSTER.iter().enumerate() {
+            let mut g = ready(k, (k + 1) % 8, 100.0);
+            command(&mut g);
+            assert_eq!(g.f[0].act, Act::Great, "{}", kind.name);
+            let mut froze = false;
+            for _ in 0..160 {
+                g.step([IDLE, IDLE]);
+                froze |= g.f[1].frozen > 40;
+            }
+            let lost = g.f[1].max - g.f[1].hp;
+            println!("{} {lost:.1}", kind.name);
+            assert!((7.0..45.0).contains(&lost), "{} {lost}", kind.name);
+            assert_eq!(froze, kind.element == Element::Ice);
+            assert!(g.hazards.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_great_move_needs_energy() {
+        let mut g = ready(0, 1, 100.0);
+        g.f[0].energy = SHOT_COST + 5.0;
+        command(&mut g);
+        assert_eq!(g.f[0].act, Act::Shoot);
+    }
+
+    #[test]
+    fn a_jump_clears_the_whirlwind_and_a_step_the_bolt() {
+        let mut g = ready(4, 0, 120.0);
+        command(&mut g);
+        for _ in 0..90 {
+            // Walks on as soon as a bolt has picked its spot.
+            let x = if g.f[1].x > 160.0 { -1.0 } else { 1.0 };
+            let moving = g
+                .hazards
+                .first()
+                .is_some_and(|h| h.t % great::BOLT_STEP > 0);
+            g.step([
+                IDLE,
+                Input {
+                    x: if moving { x } else { 0.0 },
+                    ..IDLE
+                },
+            ]);
+        }
+        assert!(g.f[1].max - g.f[1].hp < 20.0);
     }
 
     #[test]
