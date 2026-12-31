@@ -5,6 +5,7 @@ mod art;
 mod game;
 mod save;
 mod shop;
+mod sound;
 mod view;
 
 fn main() {

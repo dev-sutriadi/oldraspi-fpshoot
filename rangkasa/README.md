@@ -13,7 +13,7 @@ Lima latar sektor berulang dengan musuh yang makin kuat.
 | Bom | X atau B | klik kanan, atau ketuk `BOM` |
 | Jeda | Esc atau P | ketuk tombol jeda |
 
-F11 layar penuh, F3 tampilkan FPS, F7 ID/EN.
+M suara nyala/mati, F11 layar penuh, F3 tampilkan FPS, F7 ID/EN.
 
 ## Hanggar
 
@@ -30,5 +30,10 @@ Koin tetap tersimpan walau pesawat hancur. Kemajuan disimpan di `~/.local/share/
 
 Sprite dan latar buatan pemilik proyek. Berkas `assets/*.bin` dan ikon dibuat dari lembar sprite
 dengan `assets/convert.py FOLDER` (perlu Pillow).
+
+## Suara
+
+Delapan efek dibuat dengan ElevenLabs (`assets/sounds.py FOLDER` mengubah MP3-nya, perlu ffmpeg).
+Diputar lewat `aplay` (paket `alsa-utils`); tanpa itu game tetap jalan tanpa suara.
 
 `rangkasa --bench` mengukur waktu gambar per bingkai tanpa membuka jendela.

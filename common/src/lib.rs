@@ -5,4 +5,5 @@ pub mod canvas;
 pub mod font;
 pub mod lang;
 pub mod picture;
+pub mod sound;
 pub mod x11;
