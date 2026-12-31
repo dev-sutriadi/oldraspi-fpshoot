@@ -55,6 +55,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rlaga"
+version = "0.1.0"
+dependencies = [
+ "ruztpi-common",
+]
+
+[[package]]
 name = "rshoot"
 version = "0.3.0"
 dependencies = [

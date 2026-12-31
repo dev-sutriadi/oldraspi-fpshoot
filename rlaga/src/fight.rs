@@ -1,0 +1,1100 @@
+//! The rules of a match. Runs in fixed ticks, 30 a second.
+
+use crate::roster::{Element, Kind, Special, ROSTER};
+
+pub const TICKS: u32 = 30;
+pub const LEFT: f32 = 28.0;
+pub const RIGHT: f32 = 292.0;
+/// Height of a standing and of a crouching fighter.
+const TALL: f32 = 74.0;
+const LOW: f32 = 50.0;
+const HALF: f32 = 13.0;
+const GRAVITY: f32 = 1.5;
+const JUMP: f32 = 13.5;
+pub const ENERGY: f32 = 100.0;
+pub const SPECIAL_COST: f32 = 25.0;
+pub const SHOT_COST: f32 = 30.0;
+const ROUND: u32 = 60 * TICKS;
+const INTRO: u32 = 50;
+const OUTRO: u32 = 75;
+/// A combo ends with a fall after this many hits, so nobody stays locked.
+const COMBO: u32 = 6;
+pub const WINS: u8 = 2;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Act {
+    Free,
+    Jab,
+    Heavy,
+    Special,
+    Shoot,
+    Hurt,
+    Guard,
+    /// In the air after a heavy hit, then lying down.
+    Fall,
+    Down,
+    Win,
+}
+
+impl Act {
+    fn attacks(self) -> bool {
+        matches!(self, Act::Jab | Act::Heavy | Act::Special | Act::Shoot)
+    }
+}
+
+/// What a player asks for in one tick; the four attacks are presses.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Input {
+    /// -1 left, 1 right.
+    pub x: f32,
+    pub up: bool,
+    pub down: bool,
+    pub jab: bool,
+    pub heavy: bool,
+    pub special: bool,
+    pub shot: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Hit {
+    damage: f32,
+    stun: u32,
+    push: f32,
+    knock: bool,
+    /// Only a crouching guard stops it.
+    low: bool,
+    poison: bool,
+    freeze: bool,
+}
+
+const PLAIN: Hit = Hit {
+    damage: 0.0,
+    stun: 9,
+    push: 4.0,
+    knock: false,
+    low: false,
+    poison: false,
+    freeze: false,
+};
+
+pub struct Fighter {
+    pub kind: usize,
+    pub x: f32,
+    /// Height above the floor.
+    pub y: f32,
+    vx: f32,
+    vy: f32,
+    /// 1 looks right, -1 left.
+    pub face: f32,
+    pub hp: f32,
+    pub max: f32,
+    /// Follows `hp` slowly, for the health bar.
+    pub shown: f32,
+    pub energy: f32,
+    pub act: Act,
+    /// Ticks in this act; for `Hurt` and `Guard` the ticks left.
+    pub t: u32,
+    landed: u32,
+    pub crouch: bool,
+    pub walking: bool,
+    pub frozen: u32,
+    pub poison: u32,
+    pub flash: u32,
+    /// Hits taken in a row.
+    pub combo: u32,
+    pub wins: u8,
+    /// Damage dealt is multiplied by this (difficulty).
+    pub power: f32,
+    /// Asked for during another move; still counts for a few ticks.
+    queued: Option<(Act, u32)>,
+    away: bool,
+}
+
+impl Fighter {
+    fn new(kind: usize, side: usize) -> Self {
+        let max = ROSTER[kind].health;
+        let mut f = Self {
+            kind,
+            x: 0.0,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            face: 1.0,
+            hp: max,
+            max,
+            shown: max,
+            energy: 0.0,
+            act: Act::Free,
+            t: 0,
+            landed: 0,
+            crouch: false,
+            walking: false,
+            frozen: 0,
+            poison: 0,
+            flash: 0,
+            combo: 0,
+            wins: 0,
+            power: 1.0,
+            queued: None,
+            away: false,
+        };
+        f.reset(side);
+        f
+    }
+
+    fn reset(&mut self, side: usize) {
+        (self.x, self.face) = [(100.0, 1.0), (220.0, -1.0)][side];
+        (self.y, self.vx, self.vy) = (0.0, 0.0, 0.0);
+        (self.hp, self.shown, self.energy) = (self.max, self.max, 50.0);
+        (self.frozen, self.poison, self.flash, self.combo) = (0, 0, 0, 0);
+        (self.crouch, self.walking, self.away) = (false, false, false);
+        self.queued = None;
+        self.set(Act::Free);
+    }
+
+    fn set(&mut self, act: Act) {
+        self.act = act;
+        self.t = 0;
+        self.landed = 0;
+    }
+
+    pub fn kind(&self) -> &'static Kind {
+        &ROSTER[self.kind]
+    }
+
+    /// Ticks before, during and after the part of a move that hits.
+    pub fn frames(&self) -> (u32, u32, u32) {
+        match self.act {
+            Act::Jab => (2, 2, 3),
+            Act::Heavy => (5, 3, 7),
+            Act::Shoot => (6, 1, 8),
+            Act::Special => match self.kind().special {
+                Special::Uppercut => (3, 7, 12),
+                Special::Spin => (4, 9, 6),
+                Special::Dash => (5, 7, 9),
+                Special::Quake => (9, 3, 10),
+                Special::Flurry => (3, 14, 7),
+                Special::Slide => (4, 8, 10),
+                Special::Pounce => (5, 11, 7),
+                Special::Vanish => (11, 5, 13),
+            },
+            _ => (0, 0, 0),
+        }
+    }
+
+    /// Gone into the shadow: not drawn and cannot be hit.
+    pub fn vanished(&self) -> bool {
+        self.act == Act::Special
+            && self.kind().special == Special::Vanish
+            && (6..11).contains(&self.t)
+    }
+
+    fn safe(&self) -> bool {
+        self.vanished() || matches!(self.act, Act::Fall | Act::Down | Act::Win)
+    }
+
+    fn height(&self) -> f32 {
+        if self.crouch {
+            LOW
+        } else {
+            TALL
+        }
+    }
+
+    /// Moves on its own for one tick.
+    fn advance(&mut self, input: Input, other: f32) {
+        self.energy = (self.energy + 0.33).min(ENERGY);
+        self.shown = (self.shown - 0.8).max(self.hp);
+        self.flash = self.flash.saturating_sub(1);
+        if self.poison > 0 {
+            self.poison -= 1;
+            // Poison weakens but never ends a round.
+            self.hp = (self.hp - 0.08).max(self.hp.min(1.0));
+        }
+        if self.frozen > 0 {
+            self.frozen -= 1;
+            self.fly();
+            return;
+        }
+        let wanted = [
+            (input.shot, Act::Shoot),
+            (input.special, Act::Special),
+            (input.heavy, Act::Heavy),
+            (input.jab, Act::Jab),
+        ];
+        self.queued = match wanted.iter().find(|w| w.0) {
+            Some(w) => Some((w.1, 5)),
+            None => self
+                .queued
+                .and_then(|(act, left)| (left > 0).then(|| (act, left - 1))),
+        };
+        self.away = input.x * (other - self.x) < 0.0;
+        self.walking = false;
+        let ground = self.y <= 0.0 && self.vy <= 0.0;
+        match self.act {
+            Act::Free => self.free(input, other, ground),
+            Act::Hurt | Act::Guard => {
+                self.vx *= 0.8;
+                self.t = self.t.saturating_sub(1);
+                if self.t == 0 {
+                    self.set(Act::Free);
+                    self.combo = 0;
+                }
+            }
+            Act::Fall => {
+                self.t += 1;
+                if ground && self.t > 1 {
+                    self.set(Act::Down);
+                    self.vx = 0.0;
+                }
+            }
+            Act::Down => {
+                self.t += 1;
+                if self.t > 16 && self.hp > 0.0 {
+                    self.set(Act::Free);
+                    self.combo = 0;
+                }
+            }
+            Act::Win => self.vx = 0.0,
+            _ => self.attack(ground),
+        }
+        self.fly();
+    }
+
+    fn free(&mut self, input: Input, other: f32, ground: bool) {
+        if ground {
+            self.face = if other >= self.x { 1.0 } else { -1.0 };
+            self.crouch = input.down;
+            self.vx = 0.0;
+            if input.up {
+                self.crouch = false;
+                self.vy = JUMP;
+                self.vx = input.x * self.kind().speed * 1.15;
+            } else if !input.down && input.x != 0.0 {
+                let pace = if self.away { 0.75 } else { 1.0 };
+                self.vx = input.x * self.kind().speed * pace;
+                self.walking = true;
+            }
+        }
+        if let Some((act, _)) = self.queued {
+            let cost = match act {
+                Act::Special => SPECIAL_COST,
+                Act::Shoot => SHOT_COST,
+                _ => 0.0,
+            };
+            // In the air there are only punches and kicks.
+            if (ground || cost == 0.0) && self.energy >= cost {
+                self.energy -= cost;
+                self.queued = None;
+                self.crouch = false;
+                if ground {
+                    self.vx = 0.0;
+                    // A jump started in this same tick is called off.
+                    self.vy = 0.0;
+                }
+                self.set(act);
+            }
+        }
+    }
+
+    fn attack(&mut self, ground: bool) {
+        self.t += 1;
+        let (before, during, after) = self.frames();
+        if self.act == Act::Special {
+            let active = (before..before + during).contains(&self.t);
+            match self.kind().special {
+                Special::Uppercut if self.t == before => {
+                    (self.vy, self.vx) = (12.0, self.face * 2.5)
+                }
+                Special::Spin => self.vx = if active { self.face * 3.5 } else { 0.0 },
+                Special::Dash => self.vx = if active { self.face * 12.0 } else { 0.0 },
+                Special::Slide => self.vx = if active { self.face * 8.5 } else { 0.0 },
+                Special::Flurry => self.vx = if active { self.face * 1.5 } else { 0.0 },
+                Special::Pounce if self.t == before => (self.vy, self.vx) = (8.0, self.face * 8.5),
+                Special::Pounce if ground && self.t > before => self.vx = 0.0,
+                _ => {}
+            }
+        }
+        // A punch in the air ends on landing.
+        let landed = ground && self.vx != 0.0 && matches!(self.act, Act::Jab | Act::Heavy);
+        if landed || self.t >= before + during + after {
+            self.vx = 0.0;
+            self.set(Act::Free);
+        }
+    }
+
+    fn fly(&mut self) {
+        self.x = (self.x + self.vx).clamp(LEFT, RIGHT);
+        if self.y > 0.0 || self.vy > 0.0 {
+            self.y += self.vy;
+            self.vy -= GRAVITY;
+            if self.y <= 0.0 {
+                (self.y, self.vy) = (0.0, 0.0);
+            }
+        }
+    }
+
+    /// The blow that lands on `other` in this tick, if any.
+    fn strikes(&self, other: &Fighter) -> Option<Hit> {
+        if !self.act.attacks() || self.act == Act::Shoot || self.frozen > 0 || other.safe() {
+            return None;
+        }
+        let (before, during, _) = self.frames();
+        if !(before..before + during).contains(&self.t) {
+            return None;
+        }
+        let kind = self.kind();
+        let special = (self.act == Act::Special).then_some(kind.special);
+        // Which ticks count for moves that hit more than once.
+        let most = match special {
+            Some(Special::Flurry) => 4,
+            Some(Special::Spin) => 2,
+            _ => 1,
+        };
+        if self.landed >= most || (most > 1 && (self.t - before) < self.landed * 4) {
+            return None;
+        }
+        let air = self.y > 0.0;
+        // Reach, lowest and highest point, damage and what it does.
+        let (reach, bottom, top, hit) = match special {
+            None if self.act == Act::Jab => (
+                36.0,
+                if air { 10.0 } else { 53.0 },
+                62.0,
+                Hit {
+                    damage: 5.0,
+                    stun: 7,
+                    ..PLAIN
+                },
+            ),
+            None => (
+                kind.reach,
+                if air { 0.0 } else { 34.0 },
+                58.0,
+                Hit {
+                    damage: 10.0,
+                    stun: 12,
+                    push: 7.0,
+                    ..PLAIN
+                },
+            ),
+            Some(Special::Uppercut) => (
+                32.0,
+                20.0,
+                88.0,
+                Hit {
+                    damage: 14.0,
+                    push: 4.0,
+                    knock: true,
+                    ..PLAIN
+                },
+            ),
+            Some(Special::Spin) => (
+                44.0,
+                30.0,
+                62.0,
+                Hit {
+                    damage: 8.0,
+                    stun: 11,
+                    push: 3.0,
+                    knock: self.landed == 1,
+                    ..PLAIN
+                },
+            ),
+            Some(Special::Dash) => (
+                26.0,
+                10.0,
+                62.0,
+                Hit {
+                    damage: 12.0,
+                    push: 8.0,
+                    knock: true,
+                    ..PLAIN
+                },
+            ),
+            Some(Special::Quake) => (
+                90.0,
+                0.0,
+                12.0,
+                Hit {
+                    damage: 13.0,
+                    push: 3.0,
+                    knock: true,
+                    ..PLAIN
+                },
+            ),
+            Some(Special::Flurry) => (
+                40.0,
+                30.0,
+                62.0,
+                Hit {
+                    damage: 5.0,
+                    stun: 9,
+                    push: 1.5,
+                    knock: self.landed == 3,
+                    ..PLAIN
+                },
+            ),
+            Some(Special::Slide) => (
+                36.0,
+                0.0,
+                20.0,
+                Hit {
+                    damage: 12.0,
+                    push: 4.0,
+                    knock: true,
+                    low: true,
+                    ..PLAIN
+                },
+            ),
+            Some(Special::Pounce) => (
+                34.0,
+                0.0,
+                60.0,
+                Hit {
+                    damage: 9.0,
+                    stun: 13,
+                    push: 5.0,
+                    poison: true,
+                    ..PLAIN
+                },
+            ),
+            Some(Special::Vanish) => (
+                34.0,
+                14.0,
+                70.0,
+                Hit {
+                    damage: 11.0,
+                    push: 5.0,
+                    knock: true,
+                    ..PLAIN
+                },
+            ),
+        };
+        let ahead = (other.x - self.x) * self.face;
+        let both_sides = matches!(special, Some(Special::Spin | Special::Quake));
+        let near = if both_sides { ahead.abs() } else { ahead };
+        let least = if both_sides { 0.0 } else { -10.0 };
+        let level = self.y + bottom < other.y + other.height() && self.y + top > other.y;
+        (near >= least && near <= reach + HALF && level).then_some(Hit {
+            damage: hit.damage * kind.strength * self.power,
+            ..hit
+        })
+    }
+
+    /// Takes a hit that comes from direction `from` (1: from the left).
+    /// Returns true when it was guarded.
+    fn take(&mut self, hit: Hit, from: f32) -> bool {
+        let ready = matches!(self.act, Act::Free | Act::Guard) && self.frozen == 0;
+        let guards = ready && self.away && self.y <= 0.0 && (!hit.low || self.crouch);
+        self.vx = from * hit.push;
+        if guards {
+            self.hp = (self.hp - hit.damage * 0.2).max(0.0);
+            self.set(Act::Guard);
+            self.t = hit.stun / 2 + 2;
+        } else {
+            self.hp = (self.hp - hit.damage).max(0.0);
+            self.combo += 1;
+            self.flash = 2;
+            self.crouch = false;
+            self.frozen = if hit.freeze { 28 } else { 0 };
+            if hit.poison {
+                self.poison = 90;
+            }
+            let falls = hit.knock || self.y > 0.0 || self.combo >= COMBO;
+            if falls && !hit.freeze {
+                self.set(Act::Fall);
+                self.vy = 8.0;
+            } else {
+                self.set(Act::Hurt);
+                self.t = hit.stun;
+            }
+            self.energy = (self.energy + 3.0).min(ENERGY);
+        }
+        if self.hp <= 0.0 {
+            self.frozen = 0;
+            self.set(Act::Fall);
+            (self.vy, self.vx) = (9.0, from * 5.0);
+        }
+        guards
+    }
+}
+
+pub struct Shot {
+    pub owner: usize,
+    pub element: Element,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    vy: f32,
+    pub t: u32,
+    spent: bool,
+}
+
+impl Shot {
+    fn of(f: &Fighter, owner: usize) -> Self {
+        let (speed, y, vy) = match f.kind().element {
+            Element::Fire => (7.0, 46.0, 0.0),
+            Element::Water => (5.0, 15.0, 0.0),
+            Element::Wind => (8.5, 46.0, 0.0),
+            Element::Earth => (6.0, 58.0, 9.0),
+            Element::Lightning => (12.0, 46.0, 0.0),
+            Element::Ice => (6.0, 44.0, 0.0),
+            Element::Poison => (6.0, 48.0, 8.0),
+            Element::Shadow => (3.2, 50.0, 0.0),
+        };
+        Self {
+            owner,
+            element: f.kind().element,
+            x: f.x + f.face * 30.0,
+            y,
+            vx: f.face * speed,
+            vy,
+            t: 0,
+            spent: false,
+        }
+    }
+
+    fn hit(&self) -> Hit {
+        match self.element {
+            Element::Fire => Hit {
+                damage: 11.0,
+                stun: 11,
+                push: 6.0,
+                ..PLAIN
+            },
+            Element::Water => Hit {
+                damage: 9.0,
+                stun: 10,
+                push: 12.0,
+                ..PLAIN
+            },
+            Element::Wind => Hit {
+                damage: 8.0,
+                stun: 9,
+                push: 5.0,
+                ..PLAIN
+            },
+            Element::Earth => Hit {
+                damage: 12.0,
+                push: 4.0,
+                knock: true,
+                ..PLAIN
+            },
+            Element::Lightning => Hit {
+                damage: 8.0,
+                stun: 17,
+                push: 2.0,
+                ..PLAIN
+            },
+            Element::Ice => Hit {
+                damage: 6.0,
+                stun: 6,
+                push: 0.0,
+                freeze: true,
+                ..PLAIN
+            },
+            Element::Poison => Hit {
+                damage: 5.0,
+                stun: 9,
+                poison: true,
+                ..PLAIN
+            },
+            Element::Shadow => Hit {
+                damage: 11.0,
+                stun: 12,
+                push: 5.0,
+                ..PLAIN
+            },
+        }
+    }
+
+    fn advance(&mut self, target: &Fighter) {
+        self.t += 1;
+        self.x += self.vx;
+        self.y += self.vy;
+        match self.element {
+            Element::Earth | Element::Poison => self.vy -= 1.1,
+            // The blade turns back like a boomerang.
+            Element::Wind if self.t > 14 => {
+                let back = -self.vx.signum();
+                if self.t < 32 {
+                    self.vx += back * 1.0;
+                }
+            }
+            Element::Shadow if self.t < 70 => {
+                let pull = (target.y + 40.0 - self.y).clamp(-1.6, 1.6);
+                self.y += pull;
+                let toward = (target.x - self.x).signum() * 0.35;
+                self.vx = (self.vx + toward).clamp(-4.2, 4.2);
+            }
+            _ => {}
+        }
+        if !(-10.0..330.0).contains(&self.x) || self.y < 6.0 || self.t > 110 {
+            self.spent = true;
+        }
+    }
+
+    fn touches(&self, f: &Fighter) -> bool {
+        !f.safe()
+            && (self.x - f.x).abs() < HALF + 8.0
+            && self.y + 7.0 > f.y
+            && self.y - 7.0 < f.y + f.height()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Spark {
+    Hit,
+    Guard,
+    Dust,
+    Burst(Element),
+}
+
+pub struct Effect {
+    pub spark: Spark,
+    pub x: f32,
+    pub y: f32,
+    /// Came from the right, so it is drawn mirrored.
+    pub left: bool,
+    pub t: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Phase {
+    /// Counts down to the start of the round.
+    Intro(u32),
+    Fight,
+    /// Winner of the round, or a draw; ticks left.
+    Outro(Option<usize>, u32),
+    /// Winner of the match.
+    Over(usize),
+}
+
+pub struct Fight {
+    pub f: [Fighter; 2],
+    pub shots: Vec<Shot>,
+    pub effects: Vec<Effect>,
+    pub phase: Phase,
+    pub round: u32,
+    pub left: u32,
+    pub ticks: u32,
+    pub arena: usize,
+}
+
+impl Fight {
+    pub fn new(kinds: [usize; 2], arena: usize) -> Self {
+        Self {
+            f: [Fighter::new(kinds[0], 0), Fighter::new(kinds[1], 1)],
+            shots: Vec::new(),
+            effects: Vec::new(),
+            phase: Phase::Intro(INTRO),
+            round: 1,
+            left: ROUND,
+            ticks: 0,
+            arena,
+        }
+    }
+
+    /// Makes one fighter tougher or weaker for the whole match.
+    pub fn handicap(&mut self, side: usize, health: f32, power: f32) {
+        let f = &mut self.f[side];
+        f.max *= health;
+        (f.hp, f.shown, f.power) = (f.max, f.max, power);
+    }
+
+    fn effect(&mut self, spark: Spark, x: f32, y: f32, left: bool) {
+        self.effects.push(Effect {
+            spark,
+            x,
+            y,
+            left,
+            t: 0,
+        });
+    }
+
+    pub fn step(&mut self, inputs: [Input; 2]) {
+        self.ticks += 1;
+        for e in &mut self.effects {
+            e.t += 1;
+        }
+        self.effects.retain(|e| e.t < 8);
+        match self.phase {
+            Phase::Intro(0) => self.phase = Phase::Fight,
+            Phase::Intro(n) => self.phase = Phase::Intro(n - 1),
+            Phase::Fight => {
+                self.left -= 1;
+                self.act(inputs);
+                let out = [self.f[0].hp <= 0.0, self.f[1].hp <= 0.0];
+                if out[0] || out[1] || self.left == 0 {
+                    self.end_round();
+                }
+            }
+            Phase::Outro(winner, 0) => self.next_round(winner),
+            Phase::Outro(winner, n) => {
+                self.phase = Phase::Outro(winner, n - 1);
+                self.act([Input::default(); 2]);
+                if let (Some(w), true) = (winner, n < OUTRO - 25) {
+                    if self.f[w].act == Act::Free && self.f[w].y <= 0.0 {
+                        self.f[w].crouch = false;
+                        self.f[w].set(Act::Win);
+                    }
+                }
+            }
+            Phase::Over(_) => {}
+        }
+    }
+
+    fn end_round(&mut self) {
+        // The share of health left decides when time runs out.
+        let share = |i: usize| self.f[i].hp / self.f[i].max;
+        let (a, b) = (share(0), share(1));
+        let winner = if (a - b).abs() < 0.001 {
+            None
+        } else {
+            Some(usize::from(b > a))
+        };
+        if let Some(w) = winner {
+            self.f[w].wins += 1;
+        }
+        self.shots.clear();
+        self.phase = Phase::Outro(winner, OUTRO);
+    }
+
+    fn next_round(&mut self, winner: Option<usize>) {
+        if let Some(w) = winner.filter(|&w| self.f[w].wins >= WINS) {
+            self.phase = Phase::Over(w);
+            return;
+        }
+        self.f[0].reset(0);
+        self.f[1].reset(1);
+        self.shots.clear();
+        self.round += 1;
+        self.left = ROUND;
+        self.phase = Phase::Intro(INTRO);
+    }
+
+    fn act(&mut self, inputs: [Input; 2]) {
+        let at = [self.f[0].x, self.f[1].x];
+        for i in 0..2 {
+            let was_up = self.f[i].y > 0.0;
+            self.f[i].advance(inputs[i], at[1 - i]);
+            if was_up && self.f[i].y <= 0.0 {
+                self.effect(Spark::Dust, self.f[i].x, 6.0, false);
+            }
+            self.moves(i);
+        }
+        self.separate();
+
+        // Both blows are found first, so that two at once both land.
+        let blows = [self.f[0].strikes(&self.f[1]), self.f[1].strikes(&self.f[0])];
+        for (i, blow) in blows.into_iter().enumerate() {
+            if let Some(hit) = blow {
+                let from = if self.f[1 - i].x >= self.f[i].x {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let (x, y) = (
+                    self.f[1 - i].x - from * 8.0,
+                    self.f[1 - i].y + if hit.low { 12.0 } else { 48.0 },
+                );
+                self.f[i].landed += 1;
+                self.f[i].energy = (self.f[i].energy + 6.0).min(ENERGY);
+                let guarded = self.f[1 - i].take(hit, from);
+                self.effect(
+                    if guarded { Spark::Guard } else { Spark::Hit },
+                    x,
+                    y,
+                    from < 0.0,
+                );
+            }
+        }
+        self.fly_shots();
+    }
+
+    /// What a move does besides hitting.
+    fn moves(&mut self, i: usize) {
+        let f = &self.f[i];
+        if f.frozen > 0 || f.t != f.frames().0 {
+            return;
+        }
+        match f.act {
+            Act::Shoot => self.shots.push(Shot::of(f, i)),
+            Act::Special if f.kind().special == Special::Quake => {
+                for d in [-70.0, -35.0, 35.0, 70.0] {
+                    self.effect(Spark::Dust, self.f[i].x + d, 8.0, d < 0.0);
+                }
+            }
+            Act::Special if f.kind().special == Special::Vanish => {
+                let other = self.f[1 - i].x;
+                let side = if other >= f.x { 1.0 } else { -1.0 };
+                // No room behind someone at the wall: come out in front.
+                let mut x = other + side * 30.0;
+                if !(LEFT..=RIGHT).contains(&x) {
+                    x = other - side * 30.0;
+                }
+                let f = &mut self.f[i];
+                f.x = x;
+                f.face = if other >= x { 1.0 } else { -1.0 };
+            }
+            _ => {}
+        }
+    }
+
+    /// Fighters on the same height cannot stand inside each other.
+    fn separate(&mut self) {
+        let [a, b] = &mut self.f;
+        let lying = |f: &Fighter| matches!(f.act, Act::Fall | Act::Down) || f.vanished();
+        if lying(a) || lying(b) || (a.y - b.y).abs() > 45.0 {
+            return;
+        }
+        let gap = b.x - a.x;
+        let overlap = HALF * 2.0 - gap.abs();
+        if overlap > 0.0 {
+            let side = if gap == 0.0 { a.face } else { gap.signum() };
+            a.x = (a.x - side * overlap / 2.0).clamp(LEFT, RIGHT);
+            b.x = (b.x + side * overlap / 2.0).clamp(LEFT, RIGHT);
+            // Against a wall the other one gives way.
+            let rest = HALF * 2.0 - (b.x - a.x).abs();
+            if rest > 0.0 {
+                if a.x <= LEFT || a.x >= RIGHT {
+                    b.x += side * rest;
+                } else {
+                    a.x -= side * rest;
+                }
+            }
+        }
+    }
+
+    fn fly_shots(&mut self) {
+        let mut sparks = Vec::new();
+        for s in &mut self.shots {
+            let target = 1 - s.owner;
+            s.advance(&self.f[target]);
+            if s.spent {
+                // A flask or boulder breaks on the floor.
+                if s.y < 6.0 {
+                    sparks.push((Spark::Burst(s.element), s.x, 12.0, s.vx < 0.0));
+                }
+                continue;
+            }
+            if s.touches(&self.f[target]) {
+                s.spent = true;
+                let from = s.vx.signum();
+                let mut hit = s.hit();
+                hit.damage *= self.f[s.owner].power;
+                self.f[s.owner].energy = (self.f[s.owner].energy + 4.0).min(ENERGY);
+                let guarded = self.f[target].take(hit, from);
+                if guarded {
+                    sparks.push((Spark::Guard, s.x, s.y, from < 0.0));
+                }
+                sparks.push((Spark::Burst(s.element), s.x, s.y, from < 0.0));
+            }
+        }
+        // Two shots that meet cancel each other.
+        for i in 0..self.shots.len() {
+            for j in i + 1..self.shots.len() {
+                let (a, b) = (&self.shots[i], &self.shots[j]);
+                if a.owner != b.owner
+                    && !a.spent
+                    && !b.spent
+                    && (a.x - b.x).abs() < 14.0
+                    && (a.y - b.y).abs() < 16.0
+                {
+                    sparks.push((Spark::Hit, (a.x + b.x) / 2.0, a.y, false));
+                    self.shots[i].spent = true;
+                    self.shots[j].spent = true;
+                }
+            }
+        }
+        self.shots.retain(|s| !s.spent);
+        for (spark, x, y, left) in sparks {
+            self.effect(spark, x, y, left);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ready(a: usize, b: usize, gap: f32) -> Fight {
+        let mut g = Fight::new([a, b], 0);
+        g.phase = Phase::Fight;
+        g.f[0].x = 120.0;
+        g.f[1].x = 120.0 + gap;
+        g.f[0].energy = ENERGY;
+        g
+    }
+
+    fn run(g: &mut Fight, first: Input, second: Input, ticks: u32) {
+        g.step([first, second]);
+        let held = |i: Input| Input {
+            x: i.x,
+            down: i.down,
+            ..Default::default()
+        };
+        for _ in 1..ticks {
+            g.step([Input::default(), held(second)]);
+        }
+    }
+
+    const JAB: Input = Input {
+        x: 0.0,
+        up: false,
+        down: false,
+        jab: true,
+        heavy: false,
+        special: false,
+        shot: false,
+    };
+    const IDLE: Input = Input { jab: false, ..JAB };
+    const GUARD: Input = Input { x: 1.0, ..IDLE };
+
+    #[test]
+    fn every_move_of_everyone_hurts() {
+        for (k, kind) in ROSTER.iter().enumerate() {
+            for (input, gap) in [
+                (JAB, 36.0),
+                (
+                    Input {
+                        heavy: true,
+                        ..IDLE
+                    },
+                    40.0,
+                ),
+                (
+                    Input {
+                        special: true,
+                        ..IDLE
+                    },
+                    40.0,
+                ),
+                (Input { shot: true, ..IDLE }, 120.0),
+            ] {
+                let mut g = ready(k, 0, gap);
+                run(&mut g, input, IDLE, 45);
+                assert!(g.f[1].hp < g.f[1].max, "{} {input:?}", kind.name);
+                assert_eq!(g.f[0].hp, g.f[0].max);
+            }
+        }
+    }
+
+    #[test]
+    fn holding_away_guards() {
+        for (k, kind) in ROSTER.iter().enumerate() {
+            let mut open = ready(k, 0, 38.0);
+            run(
+                &mut open,
+                Input {
+                    heavy: true,
+                    ..IDLE
+                },
+                IDLE,
+                20,
+            );
+            let mut shut = ready(k, 0, 38.0);
+            run(
+                &mut shut,
+                Input {
+                    heavy: true,
+                    ..IDLE
+                },
+                GUARD,
+                20,
+            );
+            let lost = |g: &Fight| g.f[1].max - g.f[1].hp;
+            assert!(lost(&shut) < lost(&open) * 0.3, "{}", kind.name);
+        }
+    }
+
+    #[test]
+    fn a_slide_goes_under_a_standing_guard() {
+        let slide = Input {
+            special: true,
+            ..IDLE
+        };
+        let mut standing = ready(5, 0, 50.0);
+        run(&mut standing, slide, GUARD, 20);
+        let mut low = ready(5, 0, 50.0);
+        run(
+            &mut low,
+            slide,
+            Input {
+                down: true,
+                ..GUARD
+            },
+            20,
+        );
+        let lost = |g: &Fight| g.f[1].max - g.f[1].hp;
+        assert!(lost(&standing) > 10.0 && lost(&low) < 5.0);
+    }
+
+    #[test]
+    fn a_jump_avoids_the_quake() {
+        let mut g = ready(3, 0, 80.0);
+        g.step([IDLE, IDLE]);
+        g.f[0].queued = Some((Act::Special, 5));
+        for t in 0..20 {
+            g.step([IDLE, Input { up: t == 3, ..IDLE }]);
+        }
+        assert_eq!(g.f[1].hp, g.f[1].max);
+    }
+
+    #[test]
+    fn ice_freezes_and_poison_lingers() {
+        let shot = Input { shot: true, ..IDLE };
+        let mut g = ready(5, 0, 100.0);
+        run(&mut g, shot, IDLE, 25);
+        assert!(g.f[1].frozen > 0);
+        let mut g = ready(6, 0, 110.0);
+        run(&mut g, shot, IDLE, 28);
+        let early = g.f[1].hp;
+        assert!(g.f[1].poison > 0);
+        run(&mut g, IDLE, IDLE, 60);
+        assert!(g.f[1].hp < early - 3.0);
+    }
+
+    #[test]
+    fn nobody_is_locked_in_jabs() {
+        for (k, kind) in ROSTER.iter().enumerate() {
+            let mut g = ready(k, 0, 28.0);
+            g.f[1].x = RIGHT;
+            g.f[0].x = RIGHT - 28.0;
+            let (mut hit, mut out) = (false, false);
+            for _ in 0..90 {
+                g.step([JAB, IDLE]);
+                hit |= g.f[1].act == Act::Hurt;
+                // Either there is a moment to act, or the fall ends it.
+                out |= hit && matches!(g.f[1].act, Act::Free | Act::Down);
+            }
+            assert!(out, "{}", kind.name);
+        }
+    }
+
+    #[test]
+    fn two_rounds_win_the_match() {
+        let mut g = ready(0, 1, 60.0);
+        for _ in 0..2 {
+            g.phase = Phase::Fight;
+            g.f[1].hp = 0.0;
+            for _ in 0..OUTRO + 3 {
+                g.step([IDLE, IDLE]);
+            }
+        }
+        assert_eq!(g.phase, Phase::Over(0));
+    }
+
+    #[test]
+    fn time_up_goes_to_the_healthier_one() {
+        let mut g = ready(0, 3, 60.0);
+        g.left = 1;
+        // More points but a smaller share.
+        g.f[1].hp = g.f[1].max * 0.92;
+        g.f[0].hp = g.f[0].max * 0.95;
+        assert!(g.f[1].hp > g.f[0].hp);
+        g.step([IDLE, IDLE]);
+        assert!(matches!(g.phase, Phase::Outro(Some(0), _)));
+    }
+}
