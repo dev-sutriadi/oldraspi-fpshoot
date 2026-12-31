@@ -3,8 +3,8 @@
 use crate::roster::{Element, Kind, Special, ROSTER};
 
 pub const TICKS: u32 = 30;
-pub const LEFT: f32 = 18.0;
-pub const RIGHT: f32 = 302.0;
+pub const LEFT: f32 = 28.0;
+pub const RIGHT: f32 = 292.0;
 /// Height of a standing and of a crouching fighter.
 const TALL: f32 = 74.0;
 const LOW: f32 = 50.0;
@@ -655,6 +655,8 @@ pub struct Effect {
     pub spark: Spark,
     pub x: f32,
     pub y: f32,
+    /// Came from the right, so it is drawn mirrored.
+    pub left: bool,
     pub t: u32,
 }
 
@@ -701,8 +703,14 @@ impl Fight {
         (f.hp, f.shown, f.power) = (f.max, f.max, power);
     }
 
-    fn effect(&mut self, spark: Spark, x: f32, y: f32) {
-        self.effects.push(Effect { spark, x, y, t: 0 });
+    fn effect(&mut self, spark: Spark, x: f32, y: f32, left: bool) {
+        self.effects.push(Effect {
+            spark,
+            x,
+            y,
+            left,
+            t: 0,
+        });
     }
 
     pub fn step(&mut self, inputs: [Input; 2]) {
@@ -772,7 +780,7 @@ impl Fight {
             let was_up = self.f[i].y > 0.0;
             self.f[i].advance(inputs[i], at[1 - i]);
             if was_up && self.f[i].y <= 0.0 {
-                self.effect(Spark::Dust, self.f[i].x, 4.0);
+                self.effect(Spark::Dust, self.f[i].x, 6.0, false);
             }
             self.moves(i);
         }
@@ -794,7 +802,12 @@ impl Fight {
                 self.f[i].landed += 1;
                 self.f[i].energy = (self.f[i].energy + 6.0).min(ENERGY);
                 let guarded = self.f[1 - i].take(hit, from);
-                self.effect(if guarded { Spark::Guard } else { Spark::Hit }, x, y);
+                self.effect(
+                    if guarded { Spark::Guard } else { Spark::Hit },
+                    x,
+                    y,
+                    from < 0.0,
+                );
             }
         }
         self.fly_shots();
@@ -810,7 +823,7 @@ impl Fight {
             Act::Shoot => self.shots.push(Shot::of(f, i)),
             Act::Special if f.kind().special == Special::Quake => {
                 for d in [-70.0, -35.0, 35.0, 70.0] {
-                    self.effect(Spark::Dust, self.f[i].x + d, 6.0);
+                    self.effect(Spark::Dust, self.f[i].x + d, 8.0, d < 0.0);
                 }
             }
             Act::Special if f.kind().special == Special::Vanish => {
@@ -862,21 +875,21 @@ impl Fight {
             if s.spent {
                 // A flask or boulder breaks on the floor.
                 if s.y < 6.0 {
-                    sparks.push((Spark::Burst(s.element), s.x, 8.0));
+                    sparks.push((Spark::Burst(s.element), s.x, 12.0, s.vx < 0.0));
                 }
                 continue;
             }
             if s.touches(&self.f[target]) {
                 s.spent = true;
-                let from = self.f[s.owner].kind().strength.signum() * s.vx.signum();
+                let from = s.vx.signum();
                 let mut hit = s.hit();
                 hit.damage *= self.f[s.owner].power;
                 self.f[s.owner].energy = (self.f[s.owner].energy + 4.0).min(ENERGY);
                 let guarded = self.f[target].take(hit, from);
                 if guarded {
-                    sparks.push((Spark::Guard, s.x, s.y));
+                    sparks.push((Spark::Guard, s.x, s.y, from < 0.0));
                 }
-                sparks.push((Spark::Burst(s.element), s.x, s.y));
+                sparks.push((Spark::Burst(s.element), s.x, s.y, from < 0.0));
             }
         }
         // Two shots that meet cancel each other.
@@ -889,15 +902,15 @@ impl Fight {
                     && (a.x - b.x).abs() < 14.0
                     && (a.y - b.y).abs() < 16.0
                 {
-                    sparks.push((Spark::Hit, (a.x + b.x) / 2.0, a.y));
+                    sparks.push((Spark::Hit, (a.x + b.x) / 2.0, a.y, false));
                     self.shots[i].spent = true;
                     self.shots[j].spent = true;
                 }
             }
         }
         self.shots.retain(|s| !s.spent);
-        for (spark, x, y) in sparks {
-            self.effect(spark, x, y);
+        for (spark, x, y, left) in sparks {
+            self.effect(spark, x, y, left);
         }
     }
 }

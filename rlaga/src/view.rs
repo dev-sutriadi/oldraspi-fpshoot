@@ -46,7 +46,15 @@ fn pose_of(f: &Fighter, ticks: u32) -> usize {
         Act::Free if f.walking => pose::WALK + second(5),
         Act::Free => pose::STAND + second(14),
         Act::Jab => pose::JAB,
-        Act::Heavy if f.t < 3 => pose::GUARD,
+        Act::Heavy if f.kind().special == Special::Quake => {
+            // The hammer blow: fist up, then down in front.
+            if f.t < before {
+                pose::HEAVY
+            } else {
+                pose::JAB
+            }
+        }
+        Act::Heavy if f.t < 3 => pose::BENT,
         Act::Heavy => pose::HEAVY,
         Act::Special if f.t < before => pose::READY,
         Act::Special if f.kind().special == Special::Flurry && f.t < before + during => {
@@ -54,7 +62,7 @@ fn pose_of(f: &Fighter, ticks: u32) -> usize {
         }
         Act::Special if f.t < before + during + 4 => pose::SPECIAL,
         Act::Special if f.y > 0.0 => pose::JUMP,
-        Act::Special => pose::CROUCH,
+        Act::Special => pose::BENT,
         Act::Shoot => pose::CAST,
         Act::Hurt => pose::HURT,
         Act::Guard => pose::GUARD,
@@ -103,6 +111,13 @@ fn hud(c: &mut Canvas, g: &Fight) {
         } else {
             c.right(x + WIDE, 19, 1, WHITE, name);
         }
+        c.rect(
+            if left { x + WIDE - 20 } else { x - 2 },
+            25,
+            22,
+            9,
+            0x141826,
+        );
         for w in 0..WINS as i32 {
             let px = if left {
                 x + WIDE - 8 - w * 10
@@ -143,7 +158,7 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
     for i in [1 - front, front] {
         let f = &g.f[i];
         if f.vanished() {
-            art::centred(c, &art.sparks[2], f.x as i32, GROUND - 14, false);
+            art::centred(c, &art.effects[art::DUST], f.x as i32, GROUND - 14, false);
             continue;
         }
         let tint = if f.flash > 0 {
@@ -161,21 +176,32 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
         let feet = GROUND - f.y as i32;
         art::stand(c, picture, f.x as i32, feet, f.face < 0.0, tint);
         if f.frozen > 0 {
-            art::centred(c, &art.sparks[3], f.x as i32, feet - 88, g.ticks % 8 < 4);
+            art::centred(
+                c,
+                &art.effects[art::STARS],
+                f.x as i32,
+                feet - 88,
+                g.ticks % 8 < 4,
+            );
         }
     }
     for s in &g.shots {
-        let p = &art.shots[element(s.element)][(s.t / 3 % 3) as usize];
+        // Grows once, then flickers between the two large frames.
+        let frame = match s.t / 3 {
+            0 => 0,
+            n => 2 - (n % 2) as usize,
+        };
+        let p = &art.effects[element(s.element) * 4 + frame];
         art::centred(c, p, s.x as i32, GROUND - s.y as i32, s.vx < 0.0);
     }
     for e in &g.effects {
         let p = match e.spark {
-            Spark::Hit => &art.sparks[0],
-            Spark::Guard => &art.sparks[1],
-            Spark::Dust => &art.sparks[2],
-            Spark::Burst(el) => &art.shots[element(el)][3],
+            Spark::Hit => art::HIT,
+            Spark::Guard => art::GUARD,
+            Spark::Dust => art::DUST,
+            Spark::Burst(el) => element(el) * 4 + 3,
         };
-        art::centred(c, p, e.x as i32, GROUND - e.y as i32, e.t % 4 > 1);
+        art::centred(c, &art.effects[p], e.x as i32, GROUND - e.y as i32, e.left);
     }
     hud(c, g);
     for (i, f) in g.f.iter().enumerate() {
@@ -381,7 +407,8 @@ pub fn card(c: &mut Canvas, art: &Art, lang: Lang, selected: usize, j: Journey) 
         true,
         Tint::None,
     );
-    c.centered(120, 4, RED, "VS");
+    c.centered(120, 4, YELLOW, "VS");
+    c.rect(8, 190, 304, 15, 0x141826);
     c.text(40, 194, 1, ROSTER[j.hero].color, ROSTER[j.hero].name);
     c.right(282, 194, 1, ROSTER[foe].color, ROSTER[foe].name);
     row_of(
@@ -424,6 +451,7 @@ pub fn pick(c: &mut Canvas, art: &Art, lang: Lang, at: [usize; 2], locked: [bool
             }
         }
     }
+    c.rect(0, 196, W as i32, H as i32 - 196, 0x141826);
     for p in 0..2 {
         let kind = &ROSTER[at[p]];
         let x = [64, 256][p];

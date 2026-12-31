@@ -37,4 +37,5 @@ Sebagian kibor murah tidak membaca banyak tombol sekaligus; bila tombol pemain 2
 
 Jurus khas dan serangan elemen memakai energi (bilah biru), yang terisi sendiri dan bertambah saat pukulan kena.
 
-Gambar masih sementara dan dilukis oleh `src/art.rs`. `rlaga --bench` mengukur waktu gambar per bingkai.
+Sprite dan arena buatan pemilik proyek. Berkas `assets/*.bin` dan ikon dibuat dari lembar sprite
+dengan `assets/convert.py FOLDER` (perlu Pillow). `rlaga --bench` mengukur waktu gambar per bingkai.

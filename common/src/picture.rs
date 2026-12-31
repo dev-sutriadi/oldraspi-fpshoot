@@ -15,6 +15,29 @@ pub fn shade(c: u32, factor: f32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
+/// Reads a file of indexed pictures: u16 count, 256 colours as u32, then per
+/// picture u16 width, u16 height and one palette index per pixel.
+pub fn read_indexed(data: &[u8]) -> Vec<Picture> {
+    let word = |at: usize| usize::from(u16::from_le_bytes([data[at], data[at + 1]]));
+    let palette: Vec<u32> = data[2..2 + 256 * 4]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b))
+        .collect();
+    let mut at = 2 + 256 * 4;
+    (0..word(0))
+        .map(|_| {
+            let (w, h) = (word(at), word(at + 2));
+            at += 4;
+            let indices = &data[at..at + w * h];
+            at += w * h;
+            let px = indices.iter().map(|&i| palette[usize::from(i)]).collect();
+            Picture { w, h, px }
+        })
+        .collect()
+}
+
 impl Picture {
     pub fn new(w: usize, h: usize) -> Self {
         Self {
