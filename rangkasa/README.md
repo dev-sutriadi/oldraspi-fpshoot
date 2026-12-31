@@ -28,6 +28,7 @@ Koin tetap tersimpan walau pesawat hancur. Kemajuan disimpan di `~/.local/share/
 
 ## Gambar
 
-Versi 0.1 menggambar semua sprite dari bentuk sederhana (`src/art.rs`).
+Sprite dan latar buatan pemilik proyek. Berkas `assets/*.bin` dan ikon dibuat dari lembar sprite
+dengan `assets/convert.py FOLDER` (perlu Pillow).
 
 `rangkasa --bench` mengukur waktu gambar per bingkai tanpa membuka jendela.

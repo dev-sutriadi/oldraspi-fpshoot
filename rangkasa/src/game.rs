@@ -31,6 +31,8 @@ pub struct Enemy {
     cooldown: f32,
     pub slow: f32,
     pub flash: f32,
+    /// Seconds since it last fired.
+    pub fired: f32,
     id: u32,
 }
 
@@ -87,6 +89,8 @@ pub struct Game {
     pub x: f32,
     pub y: f32,
     pub tilt: f32,
+    /// Flying forward.
+    pub boost: bool,
     pub hull: f32,
     pub shield: f32,
     pub bombs: u8,
@@ -129,6 +133,7 @@ impl Game {
             x: 40.0,
             y: 120.0,
             tilt: 0.0,
+            boost: false,
             hull: loadout.hull,
             shield: loadout.shield,
             bombs: loadout.bombs,
@@ -208,6 +213,7 @@ impl Game {
             cooldown,
             slow: 0.0,
             flash: 0.0,
+            fired: 9.0,
             id: self.ids,
         });
     }
@@ -484,6 +490,7 @@ impl Game {
         }
         self.x = (self.x + mx).clamp(14.0, RIGHT - 70.0);
         self.y = (self.y + my).clamp(TOP + 8.0, BOTTOM - 8.0);
+        self.boost = mx > 0.3;
         self.tilt = if my < -0.3 {
             -1.0
         } else if my > 0.3 {
@@ -522,6 +529,7 @@ impl Game {
             e.flash = (e.flash - dt).max(0.0);
             let dt = if e.slow > 0.0 { dt * 0.5 } else { dt };
             e.age += dt;
+            e.fired += dt;
             e.cooldown -= dt;
             match e.kind {
                 Kind::Scout => e.x += e.vx * dt,
@@ -536,6 +544,7 @@ impl Game {
                     }
                     if e.cooldown <= 0.0 && e.x < RIGHT {
                         fire.push((e.id, e.x - 10.0, e.y));
+                        e.fired = 0.0;
                         e.cooldown = (2.2 - 0.1 * sector).max(1.2);
                     }
                 }
