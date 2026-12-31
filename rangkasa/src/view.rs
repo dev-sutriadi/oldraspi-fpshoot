@@ -19,6 +19,7 @@ pub enum Action {
     Resume,
     Retry,
     Menu,
+    Sound,
     Language,
     Quit,
 }
@@ -247,20 +248,28 @@ pub fn menu(
         lang.pick("HANGAR (UPGRADE)", "HANGAR (UPGRADE)"),
         selected,
     );
+    let language = (51, 156, 70, 18, Action::Language);
     button(
         c,
         &mut out,
-        (88, 156, 70, 18, Action::Language),
+        language,
         lang.pick("ENGLISH", "INDONESIA"),
         selected,
     );
+    let sound = if save.sound {
+        lang.pick("SUARA: YA", "SOUND: ON")
+    } else {
+        lang.pick("SUARA: TIDAK", "SOUND: OFF")
+    };
     button(
         c,
         &mut out,
-        (162, 156, 70, 18, Action::Quit),
-        lang.pick("KELUAR", "QUIT"),
+        (123, 156, 74, 18, Action::Sound),
+        sound,
         selected,
     );
+    let quit = (199, 156, 70, 18, Action::Quit);
+    button(c, &mut out, quit, lang.pick("KELUAR", "QUIT"), selected);
     let money = format!(
         "{} {}   {} {}",
         lang.pick("KOIN", "COINS"),
@@ -287,7 +296,12 @@ pub fn menu(
             "AUTO FIRE (T), BOMB: X/RIGHT CLICK",
         ),
     );
-    c.centered(224, 1, GREY, lang.pick("JEDA: ESC", "PAUSE: ESC"));
+    c.centered(
+        224,
+        1,
+        GREY,
+        lang.pick("JEDA: ESC, SUARA: M", "PAUSE: ESC, SOUND: M"),
+    );
     out
 }
 

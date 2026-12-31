@@ -23,6 +23,8 @@ pub struct Save {
     /// Highest sector that may be started, from 1.
     pub sector: u32,
     pub best: u32,
+    /// Sound effects on.
+    pub sound: bool,
 }
 
 impl Default for Save {
@@ -35,6 +37,7 @@ impl Default for Save {
             ammo: 0,
             sector: 1,
             best: 0,
+            sound: true,
         };
         for item in [Item::Ship(0), Item::Weapon(0), Item::Ammo(0)] {
             save.levels[slot(item)] = 1;
@@ -96,6 +99,7 @@ impl Save {
                 ("credits", [c]) => save.credits = *c,
                 ("sector", [s]) => save.sector = (*s).max(1),
                 ("best", [b]) => save.best = *b,
+                ("sound", [s]) => save.sound = *s != 0,
                 ("item", [i, level]) if (*i as usize) < SLOTS => {
                     let max = u32::from(all[*i as usize].max_level());
                     save.levels[*i as usize] = (*level).min(max) as u8;
@@ -123,6 +127,7 @@ impl Save {
             "credits {}\nsector {}\nbest {}\n",
             self.credits, self.sector, self.best
         );
+        out += &format!("sound {}\n", u8::from(self.sound));
         for (i, level) in self.levels.iter().enumerate() {
             out += &format!("item {i} {level}\n");
         }
@@ -168,6 +173,7 @@ mod tests {
             credits: 9000,
             sector: 4,
             best: 1234,
+            sound: false,
             ..Save::default()
         };
         s.choose(Item::Ship(2));

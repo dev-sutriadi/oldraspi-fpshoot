@@ -4,9 +4,11 @@ use crate::art::Art;
 use crate::game::{Game, Input, TOP};
 use crate::save::Save;
 use crate::shop::Loadout;
+use crate::sound::{Sfx, CLIPS};
 use crate::view::{self, Action, Button};
 use ruztpi_common::canvas::{self, Canvas, H, W};
 use ruztpi_common::lang::Lang;
+use ruztpi_common::sound::Sound;
 use ruztpi_common::x11::{self, Events, Screen};
 use std::error::Error;
 use std::time::{Duration, Instant};
@@ -24,6 +26,7 @@ enum State {
 
 struct App {
     state: State,
+    sound: Sound,
     game: Game,
     save: Save,
     lang: Lang,
@@ -52,6 +55,7 @@ impl App {
     fn new(save: Save) -> Self {
         Self {
             state: State::Menu,
+            sound: Sound::new(CLIPS),
             game: Game::new(Loadout::of(&save), save.sector, seed()),
             sector: save.sector,
             save,
@@ -90,6 +94,7 @@ impl App {
             Action::Tab(tab) => self.tab = tab,
             Action::Choose(item) => {
                 if self.save.choose(item) {
+                    self.sound.play(Sfx::Power as usize);
                     self.save.store();
                 }
             }
@@ -100,6 +105,12 @@ impl App {
                     self.bank();
                 }
                 self.go(State::Menu);
+            }
+            Action::Sound => {
+                self.save.sound = !self.save.sound;
+                self.save.store();
+                self.sound.set_on(self.save.sound);
+                self.sound.play(Sfx::Coin as usize);
             }
             Action::Language => {
                 self.lang = if self.lang == Lang::Id {
@@ -204,6 +215,9 @@ impl App {
                 || inside(events.click, view::BOMB_AREA),
         };
         self.game.step(&input, dt);
+        for &sfx in &self.game.sounds {
+            self.sound.play(sfx as usize);
+        }
         if self.game.over() {
             let record = self.bank();
             self.go(State::Results { record });
@@ -242,6 +256,7 @@ pub fn run(fullscreen: bool) -> Result<(), Box<dyn Error>> {
     let mut canvas = Canvas::new();
     let art = Art::new();
     let mut app = App::new(Save::load());
+    app.sound.set_on(app.save.sound);
     let mut last = Instant::now();
     let (mut frames, mut since, mut fps) = (0u32, Instant::now(), 0u32);
     while !app.quit {
@@ -257,6 +272,7 @@ pub fn run(fullscreen: bool) -> Result<(), Box<dyn Error>> {
             match key {
                 x11::F3 => app.show_fps = !app.show_fps,
                 x11::F7 => app.act(Action::Language),
+                k if k == 'm' as u32 => app.act(Action::Sound),
                 x11::F11 => screen.toggle_fullscreen()?,
                 _ => {}
             }
