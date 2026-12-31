@@ -19,8 +19,13 @@ Menang dua ronde memenangkan pertarungan. Satu ronde 60 detik.
 | Serangan elemen | T | O atau numpad 5 |
 
 Tangkis dengan menahan arah menjauhi lawan. Dalam mode perjalanan kedua set tombol bisa dipakai.
-Esc jeda, F11 layar penuh, F3 tampilkan FPS, F7 ID/EN.
+Esc jeda, M suara nyala/mati, F11 layar penuh, F3 tampilkan FPS, F7 ID/EN.
 Sebagian kibor murah tidak membaca banyak tombol sekaligus; bila tombol pemain 2 macet, coba numpad.
+
+## Suara
+
+Tujuh belas efek dibuat dengan ElevenLabs (`assets/sounds.py FOLDER` mengubah MP3-nya, perlu ffmpeg).
+Diputar lewat `aplay` (paket `alsa-utils`); tanpa itu game tetap jalan tanpa suara.
 
 ## Petarung
 
