@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ruztpi Angkasa
+Comment=Tembak pesawat angkasa
+Comment[en]=Space shooter
+Exec=rangkasa
+Icon=ruztpi-angkasa
+Terminal=false
+Categories=Game;
