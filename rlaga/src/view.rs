@@ -82,110 +82,110 @@ fn backdrop(c: &mut Canvas, art: &Art, arena: usize) {
     c.px.copy_from_slice(&art.arenas[arena].px);
 }
 
-/// Stand-in pictures of the great moves until their sprites arrive.
-fn great_move(c: &mut Canvas, h: &Hazard) {
-    let t = h.t as i32;
+/// The pictures of a great move on the stage.
+fn great_move(c: &mut Canvas, art: &Art, h: &Hazard) {
+    let pictures = &art.great[element(h.element)];
+    let t = h.t;
     let x = h.x as i32;
-    // A cheap scatter that changes from tick to tick.
-    let noise = |i: i32, n: i32| (i * 37 + t * 17 + i * i * 11).rem_euclid(n);
+    let left = h.dir < 0.0;
+    // Standing on the floor, or centred on a height above it.
+    let stand = |c: &mut Canvas, frame: u32, x: i32, left: bool, opacity: u32| {
+        let p = &pictures[frame as usize];
+        let (l, top) = (x - p.w as i32 / 2, GROUND + 3 - p.h as i32);
+        art::blend(c, p, l, top, left, opacity);
+    };
+    let float = |c: &mut Canvas, frame: u32, x: i32, up: i32, opacity: u32| {
+        let p = &pictures[frame as usize];
+        let (l, top) = (x - p.w as i32 / 2, GROUND - up - p.h as i32 / 2);
+        art::blend(c, p, l, top, left, opacity);
+    };
+    // Appears and goes without a jump.
+    let fade = (t * 40).min((h.life() - t) * 24).min(256);
     match h.element {
         Element::Fire => {
-            if h.t < great::FIRE_WARN {
-                c.rect(x - 40, GROUND - 2, 80, 2, 0xf2652a);
-                return;
-            }
-            for i in 0..16 {
-                let at = x - 40 + i * 5;
-                let tall = 14 + noise(i, 30);
-                c.rect(at, GROUND - tall, 5, tall, 0xd9381e);
-                c.rect(at + 1, GROUND - tall * 2 / 3, 3, tall * 2 / 3, 0xf2902a);
-                c.rect(at + 2, GROUND - tall / 3, 1, tall / 3, YELLOW);
+            // Low and faint while there is still time to leave.
+            let opacity = if t < great::FIRE_WARN { 90 } else { fade };
+            for (i, dx) in [-30, 30, 0].into_iter().enumerate() {
+                let frame = (t / 3 + i as u32) % 4;
+                stand(c, frame, x + dx, i == 1, opacity);
             }
         }
         Element::Water => {
             for (_, wave) in h.waves() {
-                let x = wave as i32;
-                c.disc(x, GROUND - 22, 14, 0x2a6fd0);
-                c.rect(x - 14, GROUND - 22, 28, 22, 0x2a6fd0);
-                c.disc(x + 7 * h.dir as i32, GROUND - 30, 7, 0x9fd8ff);
-                for i in 0..8 {
-                    c.disc(
-                        x - 12 + noise(i, 24),
-                        GROUND - 34 + noise(i + 3, 10),
-                        1,
-                        WHITE,
-                    );
-                }
+                let age = ((wave - h.x) / (h.dir * great::WAVE_SPEED)) as u32;
+                let edge = !(20.0..300.0).contains(&wave) && age > 6;
+                let frame = match age {
+                    _ if edge => 3,
+                    0..=2 => 0,
+                    n => 1 + n / 4 % 2,
+                };
+                stand(c, frame, wave as i32, left, 256);
             }
         }
-        Element::Wind => {
-            for row in 0..16 {
-                let half = 5 + row * 3 / 2;
-                let sway = noise(row, 9) - 4;
-                let y = GROUND - 4 - row * 5;
-                c.rect(x - half + sway, y, half * 2, 2, 0xbdf2c8);
-                c.rect(x - half / 2 - sway, y + 2, half, 1, 0x5cc487);
-            }
-        }
+        Element::Wind => stand(c, t / 3 % 4, x, left, fade),
         Element::Earth => {
-            let at = h.t % great::PILLAR_STEP;
-            if at < great::PILLAR_WARN {
-                for i in 0..6 {
-                    c.rect(x - 16 + i * 6, GROUND - 1 - noise(i, 4), 4, 2, 0x6a4a2a);
-                }
-                return;
-            }
-            let up = ((at - great::PILLAR_WARN + 1) as i32 * 30).min(84);
-            for row in 0..up {
-                let half = 14 - (84 - up + (up - row)).min(84) / 10 + 2;
-                let half = half.clamp(3, 14);
-                c.rect(x - half, GROUND - row, half * 2, 1, 0x8a6238);
-                c.rect(x - half, GROUND - row, half / 2 + 1, 1, 0xb98d55);
-            }
+            let at = t % great::PILLAR_STEP;
+            let frame = match at.checked_sub(great::PILLAR_WARN) {
+                None => 0,
+                Some(0..=1) => 1,
+                Some(2..=6) => 2,
+                Some(_) => 3,
+            };
+            stand(c, frame, x, left, 256);
         }
         Element::Lightning => {
-            let at = h.t % great::BOLT_STEP;
-            if at < great::BOLT_WARN {
-                c.rect(x - 12, GROUND - 2, 24, 2, YELLOW);
-                return;
+            let at = t % great::BOLT_STEP;
+            match at.checked_sub(great::BOLT_WARN) {
+                None => c.rect(x - 12, GROUND - 1, 24, 2, YELLOW),
+                Some(n) => stand(c, [1, 2, 2, 3, 3][n.min(4) as usize], x, left, 256),
             }
-            let mut from = x;
-            for row in 0..(GROUND / 12 + 1) {
-                let y = row * 12;
-                let next = if y + 12 >= GROUND {
-                    x
-                } else {
-                    x + noise(row, 21) - 10
-                };
-                for step in 0..12.min(GROUND - y) {
-                    let at = from + (next - from) * step / 12;
-                    c.rect(at - 3, y + step, 7, 1, YELLOW);
-                    c.rect(at - 1, y + step, 3, 1, WHITE);
-                }
-                from = next;
-            }
-            c.disc(x, GROUND - 4, 9, WHITE);
         }
         Element::Ice => {
-            let reach = (t * 12).min(W as i32);
-            for i in 0..140 {
-                let along = (i * 53 + t * 23).rem_euclid(reach.max(1));
-                let at = x + h.dir as i32 * along;
-                let y = GROUND - 2 - (i * 29 + t * 3).rem_euclid(96);
-                c.rect(at, y, 4, 1, if i % 3 == 0 { 0x9fd8ff } else { WHITE });
+            // Gusts fill the way from the caster to the front of the storm.
+            let reach = (t as i32 * 12).min(W as i32);
+            let step = pictures[2].w as i32 * 2 / 3;
+            for i in 0.. {
+                let along = reach - step / 2 - i * step;
+                if along < 0 {
+                    break;
+                }
+                let up = 36 + (i % 2) * 22;
+                let frame = 1 + (t + i as u32) % 3;
+                float(c, frame, x + h.dir as i32 * along, up, fade);
             }
         }
         Element::Poison => {
-            // Thick enough to hide whoever is inside.
-            for i in 0..26 {
-                let at = x - 28 + noise(i / 2, 56);
-                let y = GROUND - 12 - (i * 23).rem_euclid(62) - noise(i, 5);
-                let colour = [0x3f7a2a, 0x66a838, 0x6b3f8a][i as usize % 3];
-                c.disc(at, y, 6 + i % 5, colour);
-            }
+            let frame = if t < 8 { 0 } else { 1 + t / 6 % 3 };
+            float(c, frame, x, 26, fade);
+            float(c, 1 + (frame + 1) % 3, x + 6, 58, fade * 3 / 4);
         }
         Element::Shadow => {}
     }
+}
+
+/// Kelam's strikes out of the shadow: smoke as it goes, then the claws.
+fn shadow(c: &mut Canvas, art: &Art, f: &Fighter, foe: &Fighter) {
+    if f.act != Act::Great || f.kind().element != Element::Shadow {
+        return;
+    }
+    let pictures = &art.great[element(Element::Shadow)];
+    let (before, during, _) = f.frames();
+    let at = match f.t.checked_sub(before) {
+        None => None,
+        Some(n) if n < during => Some(n % great::SHADOW_STEP),
+        Some(_) => return,
+    };
+    let (frame, x, y) = match at {
+        None => (0, f.x, f.y),
+        Some(n @ 8..=15) => (1 + (n - 8) / 3, foe.x, foe.y),
+        Some(_) => return,
+    };
+    let p = &pictures[frame.min(3) as usize];
+    let (l, top) = (
+        x as i32 - p.w as i32 / 2,
+        GROUND - y as i32 - 40 - p.h as i32 / 2,
+    );
+    art::blend(c, p, l, top, f.face < 0.0, 256);
 }
 
 /// A bar whose full part stays next to the clock.
@@ -313,7 +313,10 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
         }
     }
     for h in &g.hazards {
-        great_move(c, h);
+        great_move(c, art, h);
+    }
+    for i in 0..2 {
+        shadow(c, art, &g.f[i], &g.f[1 - i]);
     }
     for s in &g.shots {
         // Grows once, then flickers between the two large frames.

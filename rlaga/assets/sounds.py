@@ -15,6 +15,8 @@ PEAKS = {
     "fire": 0.6, "water": 0.6, "wind": 0.55, "earth": 0.7, "lightning": 0.55,
     "ice": 0.55, "poison": 0.55, "shadow": 0.65,
     "gong": 0.6, "ko": 0.8, "move": 0.35, "choose": 0.5,
+    "g_fire": 0.7, "g_water": 0.7, "g_wind": 0.65, "g_earth": 0.75,
+    "g_lightning": 0.65, "g_ice": 0.65, "g_poison": 0.55, "g_shadow": 0.7,
 }
 out = pathlib.Path(__file__).parent / "sfx"
 out.mkdir(exist_ok=True)

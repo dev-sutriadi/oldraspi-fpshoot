@@ -963,7 +963,9 @@ impl Fight {
                     _ => other,
                 };
                 let dir = f.face;
-                self.sounds.push(Sfx::launch(element));
+                if !matches!(element, Element::Earth | Element::Lightning) {
+                    self.sounds.push(Sfx::great(element));
+                }
                 self.hazards.push(Hazard::new(i, element, x, dir));
             }
             Act::Special if f.kind().special == Special::Quake => {
@@ -992,6 +994,10 @@ impl Fight {
     fn shadow_step(&mut self, i: usize) {
         let (before, during, _) = self.f[i].frames();
         let t = self.f[i].t;
+        // The claws are heard a moment after the shadow comes out.
+        if (before..before + during).contains(&t) && (t - before) % great::SHADOW_STEP == 8 {
+            self.sounds.push(Sfx::GreatShadow);
+        }
         if !(before..before + during).contains(&t)
             || !(t - before).is_multiple_of(great::SHADOW_STEP)
         {
@@ -1011,17 +1017,14 @@ impl Fight {
     }
 
     /// A blow from something on the stage.
-    fn hazard_hit(&mut self, owner: usize, element: Element, from: f32, mut hit: Hit) {
+    fn hazard_hit(&mut self, owner: usize, from: f32, mut hit: Hit) {
         let target = 1 - owner;
         hit.damage *= self.f[owner].power;
         let y = self.f[target].y + 40.0;
         let x = self.f[target].x;
         let guarded = self.f[target].take(hit, from);
-        self.sounds.push(if guarded {
-            Sfx::Guard
-        } else {
-            Sfx::impact(element)
-        });
+        self.sounds
+            .push(if guarded { Sfx::Guard } else { Sfx::Heavy });
         let spark = if guarded { Spark::Guard } else { Spark::Hit };
         self.effect(spark, x, y, from < 0.0);
     }
@@ -1030,6 +1033,14 @@ impl Fight {
         let mut hazards = std::mem::take(&mut self.hazards);
         for h in &mut hazards {
             h.t += 1;
+            let strikes = match h.element {
+                Element::Lightning => h.t % great::BOLT_STEP == great::BOLT_WARN,
+                Element::Earth => h.t % great::PILLAR_STEP == great::PILLAR_WARN,
+                _ => false,
+            };
+            if strikes {
+                self.sounds.push(Sfx::great(h.element));
+            }
             let foe = &self.f[1 - h.owner];
             let (x, y, safe) = (foe.x, foe.y, foe.safe());
             let gap = x - h.x;
@@ -1151,7 +1162,7 @@ impl Fight {
                 if h.element != Element::Water {
                     h.hits += 1;
                 }
-                self.hazard_hit(h.owner, h.element, from, hit);
+                self.hazard_hit(h.owner, from, hit);
             }
         }
         hazards.retain(|h| h.t < h.life());
@@ -1466,6 +1477,26 @@ mod tests {
             assert!((7.0..45.0).contains(&lost), "{} {lost}", kind.name);
             assert_eq!(froze, kind.element == Element::Ice);
             assert!(g.hazards.is_empty());
+        }
+    }
+
+    #[test]
+    fn every_great_move_is_heard() {
+        for (k, kind) in ROSTER.iter().enumerate() {
+            let mut g = ready(k, (k + 1) % 8, 100.0);
+            command(&mut g);
+            let mut heard = 0;
+            for _ in 0..160 {
+                g.step([IDLE, IDLE]);
+                let own = Sfx::great(kind.element);
+                heard += g.sounds.iter().filter(|&&s| s == own).count();
+            }
+            let times = match kind.element {
+                Element::Lightning => 5,
+                Element::Earth | Element::Shadow => 3,
+                _ => 1,
+            };
+            assert_eq!(heard, times, "{}", kind.name);
         }
     }
 

@@ -39,11 +39,11 @@ L (keras), I (khas), dan O (elemen).
 | Racun | kabut racun yang menyelimuti lawan | mundur, mundur, T | keluar dari kabut |
 | Kelam | menghilang lalu menyerang tiga kali | maju, mundur, R | tangkis |
 
-Gambar jurus besar masih sementara (digambar dari kode).
+Gambar jurus besar dari lembar `jurus-tegak.png` dan `jurus-lebar.png` buatan pemilik proyek.
 
 ## Suara
 
-Tujuh belas efek dibuat dengan ElevenLabs (`assets/sounds.py FOLDER` mengubah MP3-nya, perlu ffmpeg).
+Dua puluh lima efek, termasuk satu untuk tiap jurus besar, dibuat dengan ElevenLabs (`assets/sounds.py FOLDER` mengubah MP3-nya, perlu ffmpeg).
 Diputar lewat `aplay` (paket `alsa-utils`); tanpa itu game tetap jalan tanpa suara.
 
 ## Petarung
