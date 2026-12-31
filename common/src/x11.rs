@@ -61,6 +61,7 @@ pub struct Screen {
     blank_cursor: Cursor,
     /// The ring shown as the pointer, and the frame scale it was made for.
     ring: Option<(usize, Cursor)>,
+    hidden: bool,
     depth: u8,
     bytes: usize,
     masks: [u32; 3],
@@ -248,6 +249,7 @@ impl Screen {
             state_fullscreen,
             blank_cursor,
             ring: None,
+            hidden: false,
             depth,
             masks,
             width,
@@ -314,6 +316,18 @@ impl Screen {
             self.conn.free_cursor(old)?;
         }
         self.ring = wanted.map(|scale| (scale, cursor));
+        Ok(())
+    }
+
+    /// Hides the pointer over the window, or shows it as usual, for games
+    /// that do not aim with it.
+    pub fn hide_cursor(&mut self, on: bool) -> Result<(), Box<dyn Error>> {
+        if on != self.hidden {
+            let cursor = if on { self.blank_cursor } else { x11rb::NONE };
+            let change = ChangeWindowAttributesAux::new().cursor(cursor);
+            self.conn.change_window_attributes(self.win, &change)?;
+            self.hidden = on;
+        }
         Ok(())
     }
 

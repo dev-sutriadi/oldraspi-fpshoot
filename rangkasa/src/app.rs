@@ -289,7 +289,9 @@ pub fn run(fullscreen: bool) -> Result<(), Box<dyn Error>> {
         } else {
             app.navigate(&events);
         }
-        screen.aim_cursor(app.state == State::Playing)?;
+        // No pointer in the arena; it comes back over the bar on top, where
+        // the bomb and pause buttons are.
+        screen.hide_cursor(app.state == State::Playing && events.at.1 >= TOP as i32)?;
         app.draw(&mut canvas, &art);
         frames += 1;
         if since.elapsed() >= Duration::from_secs(1) {
