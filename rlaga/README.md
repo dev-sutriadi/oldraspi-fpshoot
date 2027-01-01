@@ -56,7 +56,8 @@ Bawah, bawah, lalu tombol khas (R, atau I untuk pemain 2). Memakai 35 energi.
 | Racun | tembok asap | meracuni yang melintas; api membuatnya meledak, angin menyapunya |
 | Kelam | tak terlihat | hilang dari layar sampai menyerang atau terkena |
 
-Gambar perisai masih sementara.
+Gambar perisai dan benturan dari lembar `perisai-bulat.png`, `perisai-tembok.png`, dan `reaksi.png` buatan
+pemilik proyek.
 
 ## Suara
 

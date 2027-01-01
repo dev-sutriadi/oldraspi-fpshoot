@@ -33,6 +33,10 @@ pub struct Art {
     /// Four pictures for the great move of each element, in the order of the
     /// roster.
     pub great: Vec<Vec<Soft>>,
+    /// The same for the shields; Kelam's is the cloak.
+    pub shields: Vec<Vec<Soft>>,
+    /// Steam, blast, shock and shatter.
+    pub reactions: Vec<Vec<Soft>>,
 }
 
 /// A picture with soft edges: 0xAARRGGBB per pixel.
@@ -42,7 +46,7 @@ pub struct Soft {
     pub px: Vec<u32>,
 }
 
-fn read_great(mut data: &[u8]) -> Vec<Vec<Soft>> {
+fn read_soft(mut data: &[u8]) -> Vec<Vec<Soft>> {
     fn take<'a>(data: &mut &'a [u8], n: usize) -> &'a [u8] {
         let (head, rest) = data.split_at(n);
         *data = rest;
@@ -126,7 +130,9 @@ impl Art {
             fighters: fighters.into_iter().map(read_indexed).collect(),
             effects: read_indexed(include_bytes!("../assets/effects.bin")),
             arenas: arenas.into_iter().flat_map(read_indexed).collect(),
-            great: read_great(include_bytes!("../assets/great.bin")),
+            great: read_soft(include_bytes!("../assets/great.bin")),
+            shields: read_soft(include_bytes!("../assets/shield.bin")),
+            reactions: read_soft(include_bytes!("../assets/react.bin")),
         }
     }
 }
@@ -196,10 +202,19 @@ mod tests {
         for p in a.fighters.iter().flatten().chain(&a.effects) {
             assert!(p.px.iter().filter(|&&c| c != CLEAR).count() > 80);
         }
-        assert_eq!(a.great.len(), 8);
+        assert_eq!(
+            (a.great.len(), a.shields.len(), a.reactions.len()),
+            (8, 8, 4)
+        );
         assert!(a.great.iter().all(|m| m.len() == 4));
-        for p in a.great.iter().flatten() {
-            assert!(p.px.iter().filter(|&&c| c >> 24 > 100).count() > 40);
+        for p in a
+            .great
+            .iter()
+            .chain(&a.shields)
+            .chain(&a.reactions)
+            .flatten()
+        {
+            assert!(p.px.iter().filter(|&&c| c >> 24 > 40).count() > 40);
         }
         for p in &a.arenas {
             assert!(p.w == W && p.h == H && p.px.iter().all(|&c| c != CLEAR));

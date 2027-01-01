@@ -3,7 +3,8 @@
 
 Usage: convert.py FOLDER, with one sheet per fighter, efek.png, arena.png and
 the atlas-petarung.json that describes their cells. The great moves come from jurus-tegak.png and
-jurus-lebar.png, four rows of four; a folder may hold only those. Needs Pillow. Also writes
+jurus-lebar.png, the shields from perisai-bulat.png, perisai-tembok.png and
+reaksi.png, all four rows of four; a folder may hold only some of these. Needs Pillow. Also writes
 the icons, from Bara's head.
 
 A .bin file is: u16 count, 256 colours as u32 (0 is see-through), then per
@@ -83,24 +84,45 @@ def icons(stand):
 # Sheet, row, and how the row sits: standing on its bottom edge or centred;
 # then the height in the game. In the order of the roster.
 GREAT = (
-    ("tegak", 0, True, 76),
-    ("lebar", 2, True, 62),
-    ("tegak", 1, True, 104),
-    ("tegak", 3, True, 100),
-    ("tegak", 2, True, 210),
-    ("lebar", 1, False, 52),
-    ("lebar", 0, False, 66),
-    ("lebar", 3, False, 50),
+    ("jurus-tegak", 0, True, 76),
+    ("jurus-lebar", 2, True, 62),
+    ("jurus-tegak", 1, True, 104),
+    ("jurus-tegak", 3, True, 100),
+    ("jurus-tegak", 2, True, 210),
+    ("jurus-lebar", 1, False, 52),
+    ("jurus-lebar", 0, False, 66),
+    ("jurus-lebar", 3, False, 50),
 )
 
 
-def great(source):
-    """The great moves keep their soft edges: great.bin holds, for each move,
+# The shields in the order of the roster, without Kelam's, whose cloak is last.
+SHIELDS = (
+    ("perisai-tembok", 0, True, 74),
+    ("perisai-bulat", 0, False, 88),
+    ("perisai-bulat", 1, False, 88),
+    ("perisai-tembok", 1, True, 74),
+    ("perisai-bulat", 2, False, 88),
+    ("perisai-bulat", 3, False, 88),
+    ("perisai-tembok", 2, True, 74),
+    ("perisai-tembok", 3, True, 82),
+)
+# Steam, blast, shock and shatter.
+REACTIONS = tuple(("reaksi", row, False, 66) for row in range(4))
+# The file, its table and the sheet that has to be there for it.
+SOFT = (
+    ("great.bin", GREAT, "jurus-tegak"),
+    ("shield.bin", SHIELDS, "perisai-tembok"),
+    ("react.bin", REACTIONS, "reaksi"),
+)
+
+
+def soft(source, target, table):
+    """Effects keep their soft edges: the file holds, for each row of the table,
     256 colours and four pictures of u16 width, u16 height, palette indices
     and then one alpha byte per pixel."""
     out = bytearray()
-    for sheet, row, standing, tall in GREAT:
-        image = Image.open(source / f"jurus-{sheet}.png").convert("RGBA")
+    for sheet, row, standing, tall in table:
+        image = Image.open(source / f"{sheet}.png").convert("RGBA")
         w, h = image.width // 4, image.height // 4
         frames = [image.crop((i * w, row * h, (i + 1) * w, (row + 1) * h)) for i in range(4)]
         boxes = [f.getchannel("A").point(lambda a: 255 * (a > 12)).getbbox() for f in frames]
@@ -124,13 +146,14 @@ def great(source):
             out += struct.pack("<HH", *size)
             out += p.convert("RGB").quantize(palette=palette, dither=Image.Dither.NONE).tobytes()
             out += p.getchannel("A").tobytes()
-    (here / "great.bin").write_bytes(out)
-    print("great.bin", len(out))
+    (here / target).write_bytes(out)
+    print(target, len(out))
 
 
 def main(source):
-    if (source / "jurus-tegak.png").exists():
-        great(source)
+    for target, table, sheet in SOFT:
+        if (source / f"{sheet}.png").exists():
+            soft(source, target, table)
     if not (source / "atlas-petarung.json").exists():
         return
     atlas = json.loads((source / "atlas-petarung.json").read_text())

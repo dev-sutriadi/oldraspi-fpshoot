@@ -8,7 +8,7 @@ use crate::fight::{
 use crate::great::{self, Hazard};
 use crate::roster::{self, Element, Special, HEROES, ROSTER, STAGES};
 use crate::save::{Journey, Save};
-use crate::shield::{self, Shield};
+use crate::shield::Shield;
 use ruztpi_common::canvas::{self, button, row_of, Canvas, BLUE, GREY, H, RED, W, WHITE, YELLOW};
 use ruztpi_common::font;
 use ruztpi_common::lang::Lang;
@@ -84,24 +84,36 @@ fn backdrop(c: &mut Canvas, art: &Art, arena: usize) {
     c.px.copy_from_slice(&art.arenas[arena].px);
 }
 
-/// Stand-in pictures of the shields until their sprites arrive.
-fn defence(c: &mut Canvas, s: &Shield, f: &Fighter, ticks: u32) {
-    let colour = ROSTER[element(s.element)].color;
-    let t = ticks as i32;
-    if s.round() {
-        let (x, y) = (f.x as i32, GROUND - f.y as i32 - 38);
-        for i in 0..72 {
-            let a = (i * 5 + t * 4) as f32 * std::f32::consts::PI / 180.0;
-            let r = shield::RADIUS + ((i + t / 2) % 4) as f32;
-            let (dx, dy) = (a.cos() * r, a.sin() * r * 1.4);
-            c.rect(x + dx as i32, y + dy as i32, 2, 2, colour);
+/// A shield around or ahead of its owner.
+fn defence(c: &mut Canvas, art: &Art, s: &Shield, f: &Fighter) {
+    let pictures = &art.shields[element(s.element)];
+    let t = s.t;
+    let left = f.face < 0.0;
+    // Goes without a jump at the end.
+    let fade = ((s.life() - t) * 24).min(256);
+    let (frame, x, opacity) = if s.element == Element::Shadow {
+        // The cloak closes and is gone; now and then it glimmers.
+        match t {
+            0..=15 => (t / 4, f.x, 256 - t * 14),
+            _ if t % 30 < 3 => (0, f.x, 60),
+            _ => return,
         }
+    } else if s.element == Element::Earth {
+        // Rises once and stands.
+        ((t / 2).min((s.life() - t) / 2).min(3), s.x, 256)
     } else if s.wall() {
-        for i in 0..5 {
-            let tall = 52 + (i * 7 + t * if s.element == Element::Earth { 0 } else { 3 }) % 14;
-            c.rect(s.x as i32 - 10 + i * 4, GROUND - tall, 4, tall, colour);
-        }
-    }
+        let frame = if t < 9 { t / 3 } else { 2 + t / 4 % 2 };
+        (frame, s.x, fade)
+    } else {
+        (t / 3 % 4, f.x, fade.min(t * 50).min(230))
+    };
+    let p = &pictures[frame as usize];
+    let top = if s.wall() || s.element == Element::Shadow {
+        GROUND + 3 - p.h as i32 - if s.wall() { 0 } else { f.y as i32 }
+    } else {
+        GROUND - f.y as i32 - 38 - p.h as i32 / 2
+    };
+    art::blend(c, p, x as i32 - p.w as i32 / 2, top, left, opacity);
 }
 
 /// The pictures of a great move on the stage.
@@ -315,10 +327,7 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
             continue;
         }
         if f.hidden() {
-            // Only a shimmer gives a hidden fighter away.
-            if g.ticks.is_multiple_of(6) {
-                art::centred(c, &art.effects[art::DUST], f.x as i32, GROUND - 14, false);
-            }
+            // Only the cloak gives a hidden fighter away, now and then.
             continue;
         }
         let tint = if f.flash > 0 {
@@ -347,7 +356,7 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
     }
     for f in &g.f {
         if let Some(s) = f.shield {
-            defence(c, &s, f, g.ticks);
+            defence(c, art, &s, f);
         }
     }
     for h in &g.hazards {
@@ -366,11 +375,21 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
         art::centred(c, p, s.x as i32, GROUND - s.y as i32, s.vx < 0.0);
     }
     for e in &g.effects {
+        if let Spark::React(r) = e.spark {
+            let p = &art.reactions[r as usize][(e.t / 4).min(3) as usize];
+            let (l, top) = (
+                e.x as i32 - p.w as i32 / 2,
+                GROUND - e.y as i32 - p.h as i32 / 2,
+            );
+            art::blend(c, p, l, top, e.left, 256);
+            continue;
+        }
         let p = match e.spark {
             Spark::Hit => art::HIT,
             Spark::Guard => art::GUARD,
             Spark::Dust => art::DUST,
             Spark::Burst(el) => element(el) * 4 + 3,
+            Spark::React(_) => continue,
         };
         art::centred(c, &art.effects[p], e.x as i32, GROUND - e.y as i32, e.left);
     }

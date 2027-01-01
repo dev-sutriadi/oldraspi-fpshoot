@@ -762,6 +762,26 @@ pub enum Spark {
     Guard,
     Dust,
     Burst(Element),
+    React(Reaction),
+}
+
+/// What elements leave behind when they run into each other.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Reaction {
+    Steam,
+    Blast,
+    Shock,
+    Shatter,
+}
+
+impl Spark {
+    /// Ticks it stays.
+    fn life(self) -> u32 {
+        match self {
+            Spark::React(_) => 16,
+            _ => 8,
+        }
+    }
 }
 
 pub struct Effect {
@@ -837,7 +857,7 @@ impl Fight {
         for e in &mut self.effects {
             e.t += 1;
         }
-        self.effects.retain(|e| e.t < 8);
+        self.effects.retain(|e| e.t < e.spark.life());
         match self.phase {
             Phase::Intro(0) => {
                 self.phase = Phase::Fight;
@@ -1119,6 +1139,8 @@ impl Fight {
                     back,
                 );
                 self.sounds.push(Sfx::Shock);
+                let (x, y) = (f.x, f.y + 44.0);
+                self.effect(Spark::React(Reaction::Shock), x, y, false);
             }
             Element::Ice => f.frozen = 24,
             _ => {}
@@ -1142,7 +1164,11 @@ impl Fight {
                     (Element::Fire, Element::Water) => Sfx::Steam,
                     _ => Sfx::Guard,
                 });
-                self.effect(Spark::Guard, x, 40.0, left);
+                let spark = match (attack, s.element) {
+                    (Element::Fire, Element::Water) => Spark::React(Reaction::Steam),
+                    _ => Spark::Guard,
+                };
+                self.effect(spark, x, 40.0, left);
                 return true;
             }
             _ => self.f[target].shield = None,
@@ -1154,8 +1180,13 @@ impl Fight {
             _ => Sfx::Shatter,
         };
         self.sounds.push(sound);
-        self.effect(Spark::Burst(s.element), x, 40.0, left);
-        self.effect(Spark::Burst(attack), x, 56.0, left);
+        let reaction = match sound {
+            Sfx::Steam => Reaction::Steam,
+            Sfx::Blast => Reaction::Blast,
+            Sfx::Shock => Reaction::Shock,
+            _ => Reaction::Shatter,
+        };
+        self.effect(Spark::React(reaction), x, 44.0, left);
         if outcome == Clash::Backfire {
             let f = &mut self.f[target];
             f.away = false;
