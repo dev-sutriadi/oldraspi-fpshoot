@@ -2,6 +2,7 @@
 
 use crate::great::{self, Hazard};
 use crate::roster::{Button, Element, Kind, Special, Step, ROSTER};
+use crate::shield::{self, clash, Clash, Shield};
 use crate::sound::Sfx;
 
 pub const TICKS: u32 = 30;
@@ -34,6 +35,8 @@ pub enum Act {
     Shoot,
     /// Calling up the great move.
     Great,
+    /// Raising the shield.
+    Shield,
     Hurt,
     Guard,
     /// In the air after a heavy hit, then lying down.
@@ -106,6 +109,7 @@ pub struct Fighter {
     pub t: u32,
     landed: u32,
     pub crouch: bool,
+    pub shield: Option<Shield>,
     pub walking: bool,
     pub frozen: u32,
     pub poison: u32,
@@ -141,6 +145,7 @@ impl Fighter {
             t: 0,
             landed: 0,
             crouch: false,
+            shield: None,
             walking: false,
             frozen: 0,
             poison: 0,
@@ -164,6 +169,7 @@ impl Fighter {
         (self.frozen, self.poison, self.flash, self.combo) = (0, 0, 0, 0);
         (self.crouch, self.walking, self.away) = (false, false, false);
         self.queued = None;
+        self.shield = None;
         self.taps = [(None, 0); 2];
         self.set(Act::Free);
     }
@@ -188,6 +194,7 @@ impl Fighter {
                 (great::CAST, 3 * great::SHADOW_STEP, 8)
             }
             Act::Great => (great::CAST, 1, 12),
+            Act::Shield => (5, 1, 5),
             Act::Special => match self.kind().special {
                 Special::Uppercut => (3, 7, 12),
                 Special::Spin => (4, 9, 6),
@@ -223,6 +230,10 @@ impl Fighter {
         in_shadow || self.vanished() || matches!(self.act, Act::Fall | Act::Down | Act::Win)
     }
 
+    pub fn hidden(&self) -> bool {
+        self.shield.is_some_and(|s| s.element == Element::Shadow)
+    }
+
     fn height(&self) -> f32 {
         if self.crouch {
             LOW
@@ -251,6 +262,17 @@ impl Fighter {
         }
     }
 
+    /// Down, down and the special button raise the shield.
+    fn guards_up(&self, input: Input) -> bool {
+        input.special && self.tapped([Step::Down, Step::Down])
+    }
+
+    fn tapped(&self, steps: [Step; 2]) -> bool {
+        self.taps[0].0 == Some(steps[0])
+            && self.taps[1].0 == Some(steps[1])
+            && self.taps[0].1 <= COMMAND
+    }
+
     /// Whether this press ends the command of the great move.
     fn commands(&self, input: Input) -> bool {
         let (steps, button) = self.kind().element.command();
@@ -259,10 +281,7 @@ impl Fighter {
             Button::Special => input.special,
             Button::Shot => input.shot,
         };
-        pressed
-            && self.taps[0].0 == Some(steps[0])
-            && self.taps[1].0 == Some(steps[1])
-            && self.taps[0].1 <= COMMAND
+        pressed && self.tapped(steps)
     }
 
     /// Moves on its own for one tick. `free` is false while an earlier great
@@ -289,11 +308,13 @@ impl Fighter {
             (input.jab, Act::Jab),
         ];
         let great = free && self.energy >= great::COST && self.commands(input);
-        if great {
+        let cover = self.shield.is_none() && self.energy >= shield::COST && self.guards_up(input);
+        if great || cover {
             self.taps = [(None, 0); 2];
         }
         self.queued = match wanted.iter().find(|w| w.0) {
             _ if great => Some((Act::Great, 8)),
+            _ if cover => Some((Act::Shield, 8)),
             Some(w) => Some((w.1, 5)),
             None => self
                 .queued
@@ -352,6 +373,7 @@ impl Fighter {
                 Act::Special => SPECIAL_COST,
                 Act::Shoot => SHOT_COST,
                 Act::Great => great::COST,
+                Act::Shield => shield::COST,
                 _ => 0.0,
             };
             // In the air there are only punches and kicks.
@@ -584,6 +606,9 @@ impl Fighter {
             self.hp = (self.hp - hit.damage).max(0.0);
             self.combo += 1;
             self.flash = 2;
+            if self.hidden() {
+                self.shield = None;
+            }
             self.crouch = false;
             self.frozen = hit.freeze;
             if hit.poison {
@@ -737,6 +762,26 @@ pub enum Spark {
     Guard,
     Dust,
     Burst(Element),
+    React(Reaction),
+}
+
+/// What elements leave behind when they run into each other.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Reaction {
+    Steam,
+    Blast,
+    Shock,
+    Shatter,
+}
+
+impl Spark {
+    /// Ticks it stays.
+    fn life(self) -> u32 {
+        match self {
+            Spark::React(_) => 16,
+            _ => 8,
+        }
+    }
 }
 
 pub struct Effect {
@@ -812,7 +857,7 @@ impl Fight {
         for e in &mut self.effects {
             e.t += 1;
         }
-        self.effects.retain(|e| e.t < 8);
+        self.effects.retain(|e| e.t < e.spark.life());
         match self.phase {
             Phase::Intro(0) => {
                 self.phase = Phase::Fight;
@@ -891,12 +936,22 @@ impl Fight {
             }
             self.moves(i);
         }
+        self.shields(at);
         self.separate();
 
         // Both blows are found first, so that two at once both land.
         let blows = [self.f[0].strikes(&self.f[1]), self.f[1].strikes(&self.f[0])];
         for (i, blow) in blows.into_iter().enumerate() {
-            if let Some(hit) = blow {
+            if let Some(mut hit) = blow {
+                let shadows = self.f[i].act == Act::Great;
+                if shadows && self.meet(1 - i, Element::Shadow, true) {
+                    self.f[i].landed += 1;
+                    continue;
+                }
+                if !shadows && self.shielded(i, &mut hit) {
+                    self.f[i].landed += 1;
+                    continue;
+                }
                 let from = if self.f[1 - i].x >= self.f[i].x {
                     1.0
                 } else {
@@ -937,6 +992,7 @@ impl Fight {
                 (Act::Special, Special::Vanish) => self.sounds.push(Sfx::Shadow),
                 (Act::Jab | Act::Heavy | Act::Special, _) => self.sounds.push(Sfx::Swing),
                 (Act::Great, _) => self.sounds.push(Sfx::Gong),
+                (Act::Shield, _) => self.sounds.push(Sfx::of(f.kind().element)),
                 _ => {}
             }
         }
@@ -950,6 +1006,11 @@ impl Fight {
             return;
         }
         match f.act {
+            Act::Shield => {
+                let element = f.kind().element;
+                let x = (f.x + f.face * shield::AHEAD).clamp(LEFT, RIGHT);
+                self.f[i].shield = Some(Shield { element, x, t: 0 });
+            }
             Act::Shoot => {
                 self.sounds.push(Sfx::launch(f.kind().element));
                 self.shots.push(Shot::of(f, i));
@@ -988,6 +1049,160 @@ impl Fight {
             }
             _ => {}
         }
+    }
+
+    /// Ages the shields and lets the walls act on the one they face.
+    fn shields(&mut self, before: [f32; 2]) {
+        for f in &mut self.f {
+            if f.hidden() && f.act.attacks() && f.act != Act::Shield {
+                f.shield = None;
+            }
+            if let Some(s) = &mut f.shield {
+                s.t += 1;
+                if s.t >= s.life() {
+                    f.shield = None;
+                }
+            }
+        }
+        for i in 0..2 {
+            let Some(wall) = self.f[i].shield.filter(Shield::wall) else {
+                continue;
+            };
+            let ticks = self.ticks;
+            let foe = &mut self.f[1 - i];
+            if foe.y >= shield::HIGH || foe.safe() {
+                continue;
+            }
+            let near = (foe.x - wall.x).abs() < HALF + 6.0;
+            match wall.element {
+                // Stone cannot be walked through.
+                Element::Earth => {
+                    let was = before[1 - i] - wall.x;
+                    let side = if was == 0.0 { 1.0 } else { was.signum() };
+                    if (foe.x - wall.x) * side < HALF && was.abs() >= HALF - 0.1 {
+                        foe.x = (wall.x + side * HALF).clamp(LEFT, RIGHT);
+                    }
+                }
+                Element::Fire if near && ticks.is_multiple_of(12) => {
+                    let from = if foe.x >= wall.x { 1.0 } else { -1.0 };
+                    foe.away = false;
+                    foe.take(
+                        Hit {
+                            damage: 4.0,
+                            stun: 5,
+                            push: 7.0,
+                            ..PLAIN
+                        },
+                        from,
+                    );
+                    self.sounds.push(Sfx::Fire);
+                }
+                Element::Poison if near => foe.poison = foe.poison.max(45),
+                _ => {}
+            }
+        }
+    }
+
+    /// A punch or kick of `i` meets the opponent's defence. True when a wall
+    /// stops it; a round shield softens it and answers.
+    fn shielded(&mut self, i: usize, hit: &mut Hit) -> bool {
+        let (own, other) = (self.f[i].x, self.f[1 - i].x);
+        let Some(s) = self.f[1 - i].shield else {
+            return false;
+        };
+        if s.element == Element::Earth {
+            let between = (own - s.x) * (other - s.x) < 0.0;
+            if between && self.f[i].y < shield::HIGH {
+                self.sounds.push(Sfx::Guard);
+                self.effect(Spark::Guard, s.x, 40.0, own > s.x);
+                return true;
+            }
+        }
+        if !s.round() {
+            return false;
+        }
+        hit.damage *= 0.3;
+        hit.knock = false;
+        let back = if own >= other { 1.0 } else { -1.0 };
+        let f = &mut self.f[i];
+        match s.element {
+            Element::Water => f.x = (f.x + back * 24.0).clamp(LEFT, RIGHT),
+            Element::Wind => f.x = (f.x + back * 44.0).clamp(LEFT, RIGHT),
+            Element::Lightning => {
+                f.away = false;
+                f.take(
+                    Hit {
+                        damage: 6.0,
+                        stun: 14,
+                        ..PLAIN
+                    },
+                    back,
+                );
+                self.sounds.push(Sfx::Shock);
+                let (x, y) = (f.x, f.y + 44.0);
+                self.effect(Spark::React(Reaction::Shock), x, y, false);
+            }
+            Element::Ice => f.frozen = 24,
+            _ => {}
+        }
+        false
+    }
+
+    /// An element reaches the shield of `target`. True when it goes no further.
+    fn meet(&mut self, target: usize, attack: Element, great: bool) -> bool {
+        let Some(s) = self.f[target].shield else {
+            return false;
+        };
+        let outcome = clash(attack, s.element, great);
+        let x = if s.wall() { s.x } else { self.f[target].x };
+        let left = self.f[target].face > 0.0;
+        match outcome {
+            Clash::Through => return false,
+            Clash::Block => {
+                // Water on fire and stone under a bolt are heard their own way.
+                self.sounds.push(match (attack, s.element) {
+                    (Element::Fire, Element::Water) => Sfx::Steam,
+                    _ => Sfx::Guard,
+                });
+                let spark = match (attack, s.element) {
+                    (Element::Fire, Element::Water) => Spark::React(Reaction::Steam),
+                    _ => Spark::Guard,
+                };
+                self.effect(spark, x, 40.0, left);
+                return true;
+            }
+            _ => self.f[target].shield = None,
+        }
+        let sound = match (outcome, attack, s.element) {
+            (Clash::Backfire, Element::Fire, _) => Sfx::Blast,
+            (Clash::Backfire, Element::Water | Element::Lightning, _) => Sfx::Shock,
+            (_, Element::Water, Element::Fire) => Sfx::Steam,
+            _ => Sfx::Shatter,
+        };
+        self.sounds.push(sound);
+        let reaction = match sound {
+            Sfx::Steam => Reaction::Steam,
+            Sfx::Blast => Reaction::Blast,
+            Sfx::Shock => Reaction::Shock,
+            _ => Reaction::Shatter,
+        };
+        self.effect(Spark::React(reaction), x, 44.0, left);
+        if outcome == Clash::Backfire {
+            let f = &mut self.f[target];
+            f.away = false;
+            let from = -f.face;
+            f.take(
+                Hit {
+                    damage: if great { 14.0 } else { 9.0 },
+                    stun: 16,
+                    knock: great,
+                    freeze: if attack == Element::Ice { 45 } else { 0 },
+                    ..PLAIN
+                },
+                from,
+            );
+        }
+        outcome != Clash::Pierce
     }
 
     /// Comes out of the shadow beside the opponent, one side after the other.
@@ -1083,7 +1298,17 @@ impl Fight {
                 Element::Lightning => {
                     let at = h.t % great::BOLT_STEP;
                     if at == 1 {
-                        h.x = x;
+                        // A stone wall nearby draws the bolt to itself.
+                        h.x = match self.f[1 - h.owner].shield {
+                            Some(s) if s.element == Element::Earth && (s.x - x).abs() < 70.0 => s.x,
+                            _ => x,
+                        };
+                    }
+                    if strikes {
+                        let wall = self.f[1 - h.owner].shield;
+                        if wall.is_some_and(|s| s.element == Element::Earth && s.x == h.x) {
+                            self.meet(1 - h.owner, Element::Lightning, true);
+                        }
                     }
                     if at == great::BOLT_WARN && (x - h.x).abs() < 12.0 + HALF {
                         blow = Some(Hit {
@@ -1158,6 +1383,36 @@ impl Fight {
                 }
                 Element::Shadow => {}
             }
+            // What travels meets the defence on the way; what rises or falls
+            // on the spot meets only a shield all around.
+            let target = 1 - h.owner;
+            let met = self.f[target].shield.is_some_and(|s| {
+                let travels = matches!(h.element, Element::Water | Element::Wind | Element::Ice);
+                let front = match h.element {
+                    Element::Water => h.waves().next().map(|w| w.1),
+                    Element::Wind => Some(h.x),
+                    Element::Ice => Some(h.x + h.dir * h.t as f32 * 12.0),
+                    _ => None,
+                };
+                if s.wall() {
+                    // It has passed the wall, coming from the caster's side.
+                    travels
+                        && h.dir * (s.x - h.x) > -30.0
+                        && front.is_some_and(|at| h.dir * (at - s.x) >= 0.0)
+                } else if !s.round() {
+                    false
+                } else if travels {
+                    front.is_some_and(|at| h.dir * (at - x) >= -shield::RADIUS)
+                } else if h.element == Element::Poison {
+                    (x - h.x).abs() < shield::RADIUS
+                } else {
+                    blow.is_some()
+                }
+            });
+            if met && self.meet(target, h.element, true) {
+                h.t = h.life();
+                continue;
+            }
             if let (Some(hit), false) = (blow, safe) {
                 if h.element != Element::Water {
                     h.hits += 1;
@@ -1196,7 +1451,8 @@ impl Fight {
 
     fn fly_shots(&mut self) {
         let mut sparks = Vec::new();
-        for s in &mut self.shots {
+        let mut shots = std::mem::take(&mut self.shots);
+        for s in &mut shots {
             let target = 1 - s.owner;
             s.advance(&self.f[target]);
             if s.spent {
@@ -1205,6 +1461,18 @@ impl Fight {
                     self.sounds.push(Sfx::impact(s.element));
                     sparks.push((Spark::Burst(s.element), s.x, 12.0, s.vx < 0.0));
                 }
+                continue;
+            }
+            let f = &self.f[target];
+            let arrived = f.shield.is_some_and(|w| {
+                if w.wall() {
+                    s.y < shield::HIGH + 20.0 && (s.x - s.vx - w.x) * (s.x - w.x) <= 0.0
+                } else {
+                    w.round() && (s.x - f.x).abs() < shield::RADIUS && s.y < f.y + TALL + 10.0
+                }
+            });
+            if arrived && self.meet(target, s.element, false) {
+                s.spent = true;
                 continue;
             }
             if s.touches(&self.f[target]) {
@@ -1225,6 +1493,7 @@ impl Fight {
                 sparks.push((Spark::Burst(s.element), s.x, s.y, from < 0.0));
             }
         }
+        self.shots = shots;
         // Two shots that meet cancel each other.
         for i in 0..self.shots.len() {
             for j in i + 1..self.shots.len() {
@@ -1498,6 +1767,89 @@ mod tests {
             };
             assert_eq!(heard, times, "{}", kind.name);
         }
+    }
+
+    fn raise(g: &mut Fight, i: usize) {
+        let down = Input { down: true, ..IDLE };
+        let last = Input {
+            special: true,
+            ..IDLE
+        };
+        g.f[i].energy = ENERGY;
+        for input in [down, IDLE, down, IDLE, last] {
+            let mut both = [IDLE, IDLE];
+            both[i] = input;
+            g.step(both);
+        }
+        for _ in 0..14 {
+            g.step([IDLE, IDLE]);
+        }
+        assert!(g.f[i].shield.is_some(), "{}", g.f[i].kind().name);
+    }
+
+    fn shoot(a: usize, b: usize) -> Fight {
+        let mut g = ready(a, b, 150.0);
+        raise(&mut g, 1);
+        g.f[0].energy = ENERGY;
+        run(&mut g, Input { shot: true, ..IDLE }, IDLE, 50);
+        g
+    }
+
+    #[test]
+    fn everyone_can_raise_a_shield_and_it_fades() {
+        for k in 0..ROSTER.len() {
+            let mut g = ready(0, k, 150.0);
+            raise(&mut g, 1);
+            for _ in 0..160 {
+                g.step([IDLE, IDLE]);
+            }
+            assert!(g.f[1].shield.is_none());
+        }
+    }
+
+    #[test]
+    fn shields_meet_shots() {
+        // Fire on water: gone, and the water stays.
+        let g = shoot(0, 1);
+        assert!(g.f[1].hp == g.f[1].max && g.f[1].shield.is_some());
+        // Water on a fire wall: the wall goes out and the wave arrives.
+        let g = shoot(1, 0);
+        assert!(g.f[1].hp < g.f[1].max && g.f[1].shield.is_none());
+        // Water on lightning and lightning on water turn on the owner.
+        for (a, b) in [(1, 4), (4, 1)] {
+            let g = shoot(a, b);
+            assert!(g.f[1].hp < g.f[1].max && g.f[1].shield.is_none());
+        }
+    }
+
+    #[test]
+    fn shields_meet_great_moves() {
+        let great = |a: usize, b: usize| {
+            let mut g = ready(a, b, 110.0);
+            raise(&mut g, 1);
+            g.f[0].energy = ENERGY;
+            command(&mut g);
+            for _ in 0..150 {
+                g.step([IDLE, IDLE]);
+            }
+            (g.f[1].max - g.f[1].hp, g.f[1].shield.map(|s| s.element))
+        };
+        // A sea of fire dies on water and breaks through wind.
+        assert_eq!(great(0, 1).0, 0.0);
+        assert!(great(0, 2).0 > 6.0);
+        // Three waves on a lightning shield.
+        assert!(great(1, 4).0 >= 9.0);
+    }
+
+    #[test]
+    fn a_stone_wall_is_solid() {
+        let mut g = ready(0, 3, 150.0);
+        raise(&mut g, 1);
+        let wall = g.f[1].shield.unwrap().x;
+        for _ in 0..60 {
+            g.step([Input { x: 1.0, ..IDLE }, IDLE]);
+        }
+        assert!(g.f[0].x < wall);
     }
 
     #[test]

@@ -30,6 +30,11 @@ pub enum Sfx {
     GreatIce,
     GreatPoison,
     GreatShadow,
+    // Elements running into each other.
+    Steam,
+    Blast,
+    Shock,
+    Shatter,
 }
 
 pub static CLIPS: &[&[u8]] = &[
@@ -58,6 +63,10 @@ pub static CLIPS: &[&[u8]] = &[
     include_bytes!("../assets/sfx/g_ice.pcm"),
     include_bytes!("../assets/sfx/g_poison.pcm"),
     include_bytes!("../assets/sfx/g_shadow.pcm"),
+    include_bytes!("../assets/sfx/steam.pcm"),
+    include_bytes!("../assets/sfx/blast.pcm"),
+    include_bytes!("../assets/sfx/shock.pcm"),
+    include_bytes!("../assets/sfx/shatter.pcm"),
 ];
 
 impl Sfx {
@@ -112,7 +121,7 @@ mod tests {
 
     #[test]
     fn every_name_has_a_clip() {
-        assert_eq!(CLIPS.len(), Sfx::GreatShadow as usize + 1);
+        assert_eq!(CLIPS.len(), Sfx::Shatter as usize + 1);
         assert!(CLIPS.iter().all(|c| c.len() > 500 && c.len() % 2 == 0));
     }
 }

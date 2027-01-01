@@ -41,9 +41,27 @@ L (keras), I (khas), dan O (elemen).
 
 Gambar jurus besar dari lembar `jurus-tegak.png` dan `jurus-lebar.png` buatan pemilik proyek.
 
+## Perisai
+
+Bawah, bawah, lalu tombol khas (R, atau I untuk pemain 2). Memakai 35 energi.
+
+| Petarung | Perisai | Yang terjadi |
+|---|---|---|
+| Bara | tembok api | membakar yang melintas; padam oleh air |
+| Tirta | gelembung air | memadamkan api; petir menyetrum pemakainya, es membekukannya |
+| Bayu | pusaran angin | menahan api kecil; ditembus api besar dan batu |
+| Gempa | tembok batu | tidak bisa dilewati kecuali dengan lompatan; menyerap petir |
+| Kilat | bola petir | menyetrum penyerang; ombak membuatnya menyetrum pemakainya |
+| Salju | kubah es | membekukan sebentar yang memukul |
+| Racun | tembok asap | meracuni yang melintas; api membuatnya meledak, angin menyapunya |
+| Kelam | tak terlihat | hilang dari layar sampai menyerang atau terkena |
+
+Gambar perisai dan benturan dari lembar `perisai-bulat.png`, `perisai-tembok.png`, dan `reaksi.png` buatan
+pemilik proyek.
+
 ## Suara
 
-Dua puluh lima efek, termasuk satu untuk tiap jurus besar, dibuat dengan ElevenLabs (`assets/sounds.py FOLDER` mengubah MP3-nya, perlu ffmpeg).
+Dua puluh sembilan efek, termasuk satu untuk tiap jurus besar, dibuat dengan ElevenLabs (`assets/sounds.py FOLDER` mengubah MP3-nya, perlu ffmpeg).
 Diputar lewat `aplay` (paket `alsa-utils`); tanpa itu game tetap jalan tanpa suara.
 
 ## Petarung

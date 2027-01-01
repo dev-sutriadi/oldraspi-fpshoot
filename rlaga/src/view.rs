@@ -8,6 +8,7 @@ use crate::fight::{
 use crate::great::{self, Hazard};
 use crate::roster::{self, Element, Special, HEROES, ROSTER, STAGES};
 use crate::save::{Journey, Save};
+use crate::shield::Shield;
 use ruztpi_common::canvas::{self, button, row_of, Canvas, BLUE, GREY, H, RED, W, WHITE, YELLOW};
 use ruztpi_common::font;
 use ruztpi_common::lang::Lang;
@@ -67,6 +68,7 @@ fn pose_of(f: &Fighter, ticks: u32) -> usize {
         Act::Special if f.y > 0.0 => pose::JUMP,
         Act::Special => pose::BENT,
         Act::Shoot => pose::CAST,
+        Act::Shield => pose::GUARD,
         Act::Great if f.t < before => pose::CAST,
         Act::Great if f.kind().element == Element::Shadow => pose::SPECIAL,
         Act::Great => pose::CAST,
@@ -80,6 +82,38 @@ fn pose_of(f: &Fighter, ticks: u32) -> usize {
 
 fn backdrop(c: &mut Canvas, art: &Art, arena: usize) {
     c.px.copy_from_slice(&art.arenas[arena].px);
+}
+
+/// A shield around or ahead of its owner.
+fn defence(c: &mut Canvas, art: &Art, s: &Shield, f: &Fighter) {
+    let pictures = &art.shields[element(s.element)];
+    let t = s.t;
+    let left = f.face < 0.0;
+    // Goes without a jump at the end.
+    let fade = ((s.life() - t) * 24).min(256);
+    let (frame, x, opacity) = if s.element == Element::Shadow {
+        // The cloak closes and is gone; now and then it glimmers.
+        match t {
+            0..=15 => (t / 4, f.x, 256 - t * 14),
+            _ if t % 30 < 3 => (0, f.x, 60),
+            _ => return,
+        }
+    } else if s.element == Element::Earth {
+        // Rises once and stands.
+        ((t / 2).min((s.life() - t) / 2).min(3), s.x, 256)
+    } else if s.wall() {
+        let frame = if t < 9 { t / 3 } else { 2 + t / 4 % 2 };
+        (frame, s.x, fade)
+    } else {
+        (t / 3 % 4, f.x, fade.min(t * 50).min(230))
+    };
+    let p = &pictures[frame as usize];
+    let top = if s.wall() || s.element == Element::Shadow {
+        GROUND + 3 - p.h as i32 - if s.wall() { 0 } else { f.y as i32 }
+    } else {
+        GROUND - f.y as i32 - 38 - p.h as i32 / 2
+    };
+    art::blend(c, p, x as i32 - p.w as i32 / 2, top, left, opacity);
 }
 
 /// The pictures of a great move on the stage.
@@ -266,6 +300,10 @@ fn hud(c: &mut Canvas, g: &Fight) {
 pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
     backdrop(c, art, g.arena);
     for f in &g.f {
+        // A shadow on the floor would give a hidden fighter away.
+        if f.hidden() {
+            continue;
+        }
         let half = 16 - (f.y / 8.0) as i32;
         for j in 0..3 {
             c.rect(
@@ -286,6 +324,10 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
         let f = &g.f[i];
         if f.vanished() {
             art::centred(c, &art.effects[art::DUST], f.x as i32, GROUND - 14, false);
+            continue;
+        }
+        if f.hidden() {
+            // Only the cloak gives a hidden fighter away, now and then.
             continue;
         }
         let tint = if f.flash > 0 {
@@ -312,6 +354,11 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
             );
         }
     }
+    for f in &g.f {
+        if let Some(s) = f.shield {
+            defence(c, art, &s, f);
+        }
+    }
     for h in &g.hazards {
         great_move(c, art, h);
     }
@@ -328,11 +375,21 @@ pub fn scene(c: &mut Canvas, art: &Art, g: &Fight, lang: Lang) {
         art::centred(c, p, s.x as i32, GROUND - s.y as i32, s.vx < 0.0);
     }
     for e in &g.effects {
+        if let Spark::React(r) = e.spark {
+            let p = &art.reactions[r as usize][(e.t / 4).min(3) as usize];
+            let (l, top) = (
+                e.x as i32 - p.w as i32 / 2,
+                GROUND - e.y as i32 - p.h as i32 / 2,
+            );
+            art::blend(c, p, l, top, e.left, 256);
+            continue;
+        }
         let p = match e.spark {
             Spark::Hit => art::HIT,
             Spark::Guard => art::GUARD,
             Spark::Dust => art::DUST,
             Spark::Burst(el) => element(el) * 4 + 3,
+            Spark::React(_) => continue,
         };
         art::centred(c, &art.effects[p], e.x as i32, GROUND - e.y as i32, e.left);
     }
@@ -722,8 +779,8 @@ pub fn greats(c: &mut Canvas, art: &Art, lang: Lang, selected: usize) -> Vec<But
             "NEEDS ENERGY PAST THE WHITE MARK.",
         ),
         lang.pick(
-            "PEMAIN 2: G = L, R = I, T = O.",
-            "PLAYER 2: G = L, R = I, T = O.",
+            "PERISAI: BAWAH BAWAH R. P2: G=L R=I T=O",
+            "SHIELD: DOWN DOWN R. P2: G=L R=I T=O",
         ),
     ];
     for (i, line) in notes.iter().enumerate() {
